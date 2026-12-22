@@ -1,0 +1,181 @@
+/**
+ * 全站文案集中配置（src/config/copy.ts）
+ * 需要微调任意文案时，直接修改此文件即可全局生效。
+ */
+export const COPY = {
+  brand: {
+    name: '题册',
+    enName: 'QuizFolio',
+    subtitle: '本地刷题与复习',
+    lobbyTitle: '题册 QuizFolio · 我的课程',
+    workspaceTitleSuffix: '复习',
+    storageBadge: '数据保存在本地',
+  },
+
+  lobby: {
+    coursesHeading: '我的课程',
+    coursesEmpty: '暂无课程，可导入 JSON 题库或新建题库，所有数据以 JSON 格式保存在本地。',
+    importQuickBtn: '导入题库',
+    demoTag: '示例',
+    customTag: '自建',
+    questionCountUnit: '道题目',
+    customSectionHeading: '自定义题库',
+    customSectionBadge: 'JSON / 文本',
+    customActions: {
+      import: {
+        title: '导入题库',
+        desc: '导入 JSON 题库或备份',
+      },
+      make: {
+        title: '制作题库',
+        desc: '粘贴文本生成题库',
+      },
+      manage: {
+        title: '我的题库',
+        desc: '管理与备份',
+      },
+      ai: {
+        title: 'AI 制题辅助',
+        desc: '提示词与模板',
+      },
+    },
+  },
+
+  nav: {
+    backToLobby: '我的课程',
+    primaryGroup: '概览',
+    practiceGroup: '练习',
+    home: '学习首页',
+    review: '复习计划',
+    syllabus: '考纲覆盖',
+    chapter: '章节练习',
+    highFreq: '高频考点',
+    random: '随机刷题',
+    mistakes: '错题强化',
+    favorites: '收藏题目',
+    cases: '病例专项',
+    subjective: '大题背诵',
+    exam: '模拟考试',
+    settings: '设置与数据',
+  },
+
+  studyHome: {
+    startPractice: '开始练习',
+    continueReview: '复习到期考点',
+    progressHeading: '复习进度',
+    nextStepHeading: '下一步复习',
+    modesHeading: '练习模式',
+    metrics: {
+      total: '总题数',
+      completion: '已完成',
+      accuracy: '正确率',
+      pointsPracticed: '已练考点',
+    },
+  },
+
+  review: {
+    heading: '复习计划',
+    subtitle: '按重要程度、历史失分、重复错误和复习间隔排序。答错后缩短间隔，连续答对后逐步延长。',
+    dueLabel: '已到期',
+    weakLabel: '薄弱考点',
+    masteredLabel: '熟练掌握',
+    reviewDueBtn: '复习到期考点',
+    practiceWeakBtn: '练薄弱考点',
+    weakChaptersHeading: '薄弱章节',
+    scheduleHeading: '近期复习队列',
+    emptyQueue: '当前没有到期或薄弱考点，可以从章节练习或随机刷题开始积累复习记录。',
+  },
+
+  syllabus: {
+    heading: '考纲覆盖',
+    subtitle: '按章节查看出题覆盖与掌握情况。',
+    filters: {
+      all: '全部',
+      covered: '已出题',
+      uncovered: '未出题',
+      practiced: '已练习',
+      unpracticed: '未练习',
+      weak: '薄弱',
+      mastered: '已掌握',
+    },
+  },
+
+  solver: {
+    homeBtn: '返回',
+    pauseExamBtn: '暂离',
+    answerSheetTitle: '答题卡',
+    answerSheetHint: '蓝底-已作答，角标-已标记',
+    sharedCaseLabel: '共用病例',
+    eliminateHint: '长按或右键排除选项',
+    eliminatedTag: '已排除',
+    submitObjective: '提交答案',
+    submitSubjective: '核对得分点',
+    nextQuestion: '下一题',
+    prevQuestion: '上一题',
+    finishSession: '完成本组',
+    submitExam: '交卷',
+    correctBanner: '回答正确',
+    wrongBanner: '回答错误',
+    correctAnswerPrefix: '正确答案',
+    explanationHeading: '题目解析',
+    optionAnalysisHeading: '选项分析',
+    commonMistakesHeading: '易错提醒',
+    subjectivePlaceholder: '输入答案，或口述后核对得分点',
+    rubricHint: '勾选得分点自评',
+    bookmarkTitle: '收藏（F）',
+    flagTitle: '标记（M）',
+    summaryHeading: '本组练习已完成',
+    summaryReviewMistakes: '重做本组错题',
+    summaryBackHome: '返回学习首页',
+  },
+
+  exam: {
+    badge: '闭卷自测',
+    startBtn: '开始模拟考试',
+    resumeBtn: '继续上次考试',
+    ruleNote: '离开仍计时，交卷前不显示解析。',
+    confirmSubmitTitle: '确认交卷？',
+    confirmSubmitDesc: '还有未作答题目，确定交卷吗？',
+    confirmReplaceTitle: '替换当前练习进度？',
+    confirmReplaceDesc: '将替换未提交草稿，已交记录保留。',
+  },
+
+  library: {
+    heading: '自定义题库',
+    subtitle: '在本地导入、制作和管理题库。',
+    tabs: {
+      manage: '我的题库',
+      import: '导入题库',
+      make: '制作题库',
+      ai: 'AI 制题辅助',
+    },
+    downloadTemplate: '下载文本模板',
+  },
+
+  settings: {
+    heading: '设置与数据',
+    appearanceHeading: '外观',
+    appearanceDesc: '默认跟随系统，也可手动指定。',
+    themeOptions: {
+      system: '跟随系统',
+      light: '浅色',
+      dark: '深色',
+    },
+    dataHeading: '数据与备份',
+    dataDesc: '数据存在本机，重装或换设备前请先备份。',
+    exportFull: '导出完整备份',
+    exportRecords: '仅导出学习记录',
+    exportBank: '导出考纲与题库',
+    importAny: '导入题库、记录或完整备份',
+    resetProgress: '清空当前课程进度',
+    restoreDemo: '恢复示例题库',
+    shortcutsHeading: '快捷键与手势',
+    shortcutsList: [
+      { keys: '长按 / 右键', desc: '排除或恢复选项' },
+      { keys: 'A – E / 1 – 5', desc: '选择选项（Shift + 键排除）' },
+      { keys: 'Enter', desc: '提交或下一题' },
+      { keys: '← / →', desc: '切换题目' },
+      { keys: 'F / M', desc: '收藏 / 标记' },
+    ],
+  },
+} as const;
