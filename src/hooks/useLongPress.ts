@@ -18,7 +18,7 @@ interface UseLongPressOptions {
 export function useLongPressOption({
   disabled = false,
   thresholdMs = 400,
-  moveTolerancePx = 10,
+  moveTolerancePx = 8,
   onLongPress,
   onShortClick,
 }: UseLongPressOptions) {

@@ -302,6 +302,9 @@ export function QuestionSolver({
     canNext,
     onPrev: () => goIndex(session.currentIndex - 1),
     onNext: () => goIndex(session.currentIndex + 1),
+    onBoundary: (edge) => {
+      onNotify(edge === 'first' ? '已经是第一题了' : '已经是最后一题了');
+    },
   });
 
   // Keyboard shortcuts
@@ -465,8 +468,41 @@ export function QuestionSolver({
 
   const unansweredCount = questions.filter((q) => !session.answers[q.id]?.trim()).length;
 
+  const swipeHintDir =
+    swipe.isDragging && Math.abs(swipe.dragOffsetX) >= 18
+      ? swipe.dragOffsetX < 0
+        ? 'next'
+        : 'prev'
+      : null;
+  const swipeHintReady =
+    swipeHintDir === 'next'
+      ? canNext && swipe.dragOffsetX <= -37
+      : swipeHintDir === 'prev'
+        ? canPrev && swipe.dragOffsetX >= 37
+        : false;
+
   return (
-    <div className="solver-wrap">
+    <div className="solver-shell">
+      {swipeHintDir ? (
+        <div
+          className={`swipe-edge-hint ${swipeHintDir === 'next' ? 'right' : 'left'} ${swipeHintReady ? 'ready' : ''}`}
+          aria-hidden="true"
+        >
+          {swipeHintDir === 'prev' ? (
+            <>
+              <ArrowLeft size={14} />
+              <span>{canPrev ? COPY.solver.prevQuestion : '已是第一题'}</span>
+            </>
+          ) : (
+            <>
+              <span>{canNext ? COPY.solver.nextQuestion : '已是最后一题'}</span>
+              <ArrowRight size={14} />
+            </>
+          )}
+        </div>
+      ) : null}
+
+      <div className="solver-wrap">
       <header className="solver-topbar">
         <button type="button" className="btn btn-ghost" onClick={onExit} style={{ paddingLeft: 6 }}>
           <ArrowLeft size={17} />
@@ -543,6 +579,7 @@ export function QuestionSolver({
       ) : null}
 
       <div
+        key={currentQuestion.id}
         className={[
           'solver-swipe-stage',
           swipe.isDragging ? 'is-dragging' : '',
@@ -556,7 +593,6 @@ export function QuestionSolver({
             ? { transform: `translate3d(${swipe.dragOffsetX}px, 0, 0)` }
             : undefined
         }
-        {...swipe.handlers}
       >
       <article className="surface-card stack-md" style={{ padding: '24px 22px' }}>
         <div className="between wrap">
@@ -809,6 +845,7 @@ export function QuestionSolver({
         onConfirm={finalizeExam}
         onCancel={() => setConfirmExamOpen(false)}
       />
+      </div>
     </div>
   );
 }

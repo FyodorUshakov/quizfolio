@@ -1079,6 +1079,13 @@ h3 {
    Question Solver & Long-Press Elimination UI
    ========================================================================== */
 
+.solver-shell {
+  position: relative;
+  width: 100%;
+  min-height: 100dvh;
+  overflow-x: hidden;
+}
+
 .solver-wrap {
   width: 100%;
   max-width: 780px;
@@ -1100,9 +1107,8 @@ h3 {
   display: flex;
   flex-direction: column;
   gap: 20px;
-  touch-action: pan-y;
   will-change: transform;
-  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .solver-swipe-stage.is-dragging {
@@ -1110,17 +1116,50 @@ h3 {
 }
 
 .solver-swipe-stage.swipe-enter-left {
-  animation: solver-slide-from-right 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: solver-slide-from-right 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .solver-swipe-stage.swipe-enter-right {
-  animation: solver-slide-from-left 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: solver-slide-from-left 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.swipe-edge-hint {
+  position: fixed;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-md);
+  color: var(--text-heading);
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.swipe-edge-hint.left {
+  left: 14px;
+}
+
+.swipe-edge-hint.right {
+  right: 14px;
+}
+
+.swipe-edge-hint.ready {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #ffffff;
 }
 
 @keyframes solver-slide-from-right {
   from {
-    opacity: 0.72;
-    transform: translate3d(26px, 0, 0);
+    opacity: 0.6;
+    transform: translate3d(44px, 0, 0);
   }
   to {
     opacity: 1;
@@ -1130,8 +1169,8 @@ h3 {
 
 @keyframes solver-slide-from-left {
   from {
-    opacity: 0.72;
-    transform: translate3d(-26px, 0, 0);
+    opacity: 0.6;
+    transform: translate3d(-44px, 0, 0);
   }
   to {
     opacity: 1;
