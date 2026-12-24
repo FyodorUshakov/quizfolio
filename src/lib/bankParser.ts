@@ -15,6 +15,483 @@ export interface ParseResult {
   errors: string[];
 }
 
+export function indexToOptionLetter(index: number): string {
+  if (Number.isInteger(index) && index >= 0 && index < 26) {
+    return String.fromCharCode(65 + index);
+  }
+  return String(index);
+}
+
+const OPTION_PREFIX_RE =
+  /^\s*(?:[（(]([A-Za-z])[）)](?:\s*[\.、．:：]\s*|\s+|(?=[^\x00-\x7F]))|([A-Za-z])(?:[\.、．：]\s*|:\s+))(.+)$/s;
+
+function extractPrefixedOption(text: string): { letter: string; body: string } | null {
+  const match = text.match(OPTION_PREFIX_RE);
+  if (!match) return null;
+  const letter = (match[1] ?? match[2] ?? '').toUpperCase();
+  const body = (match[3] ?? '').trim();
+  if (!letter || !body) return null;
+  return { letter, body };
+}
+
+function cleanOptionKey(rawKey: string): string {
+  const cleaned = rawKey
+    .trim()
+    .replace(/^[（(]/, '')
+    .replace(/[）)\.、．:：]+$/, '')
+    .trim();
+  if (/^[A-Za-z]$/.test(cleaned)) {
+    return cleaned.toUpperCase();
+  }
+  return cleaned || rawKey.trim();
+}
+
+function extractOptionObjectEntry(
+  item: Record<string, unknown>,
+  fallbackIndex: number,
+): { rawKey: string; text: string; hasExplicitKey: boolean } {
+  const explicitKey = item.key ?? item.letter ?? item.option ?? item.id ?? item.code;
+  const hasDirectKey =
+    explicitKey !== undefined && explicitKey !== null && String(explicitKey).trim() !== '';
+
+  if (hasDirectKey) {
+    const textVal =
+      item.text ??
+      item.content ??
+      item.value ??
+      item.analysis ??
+      item.desc ??
+      item.description ??
+      item.label ??
+      '';
+    return {
+      rawKey: String(explicitKey).trim(),
+      text: String(textVal ?? '').trim(),
+      hasExplicitKey: true,
+    };
+  }
+
+  const hasOtherTextField =
+    item.text !== undefined ||
+    item.content !== undefined ||
+    item.value !== undefined ||
+    item.analysis !== undefined ||
+    item.desc !== undefined ||
+    item.description !== undefined;
+
+  if (
+    item.label !== undefined &&
+    item.label !== null &&
+    String(item.label).trim() !== '' &&
+    hasOtherTextField
+  ) {
+    const textVal =
+      item.text ??
+      item.content ??
+      item.value ??
+      item.analysis ??
+      item.desc ??
+      item.description ??
+      '';
+    return {
+      rawKey: String(item.label).trim(),
+      text: String(textVal ?? '').trim(),
+      hasExplicitKey: true,
+    };
+  }
+
+  const textVal =
+    item.text ??
+    item.content ??
+    item.value ??
+    item.analysis ??
+    item.desc ??
+    item.description ??
+    item.label ??
+    '';
+  return {
+    rawKey: String(fallbackIndex),
+    text: String(textVal ?? '').trim(),
+    hasExplicitKey: false,
+  };
+}
+
+function extractValueText(v: unknown): string {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'object' && !Array.isArray(v)) {
+    const obj = v as Record<string, unknown>;
+    const textVal =
+      obj.text ??
+      obj.content ??
+      obj.value ??
+      obj.analysis ??
+      obj.desc ??
+      obj.description ??
+      obj.label ??
+      '';
+    return String(textVal ?? '').trim();
+  }
+  return String(v).trim();
+}
+
+function sortCanonicalLetterMap(map: Record<string, string>): Record<string, string> {
+  const keys = Object.keys(map);
+  if (keys.length > 1 && keys.every((k) => /^[A-Z]$/.test(k))) {
+    const sorted: Record<string, string> = {};
+    for (const k of [...keys].sort()) {
+      sorted[k] = map[k];
+    }
+    return sorted;
+  }
+  return map;
+}
+
+export interface NormalizedOptionResult {
+  map?: Record<string, string>;
+  keyMapping: Map<string, string>;
+}
+
+export function normalizeOptionRecord(
+  raw: unknown,
+  fallbackKeyMapping?: Map<string, string>,
+): NormalizedOptionResult {
+  const keyMapping = new Map<string, string>();
+  if (!raw || typeof raw !== 'object') {
+    return { map: undefined, keyMapping };
+  }
+
+  if (Array.isArray(raw)) {
+    if (raw.length === 0) return { map: undefined, keyMapping };
+
+    const items: Array<{ idx: number; rawKey: string; text: string; hasExplicitKey: boolean }> = [];
+    raw.forEach((item, idx) => {
+      if (item === null || item === undefined) return;
+      if (typeof item === 'object' && !Array.isArray(item)) {
+        const entry = extractOptionObjectEntry(item as Record<string, unknown>, idx);
+        items.push({ idx, ...entry });
+      } else {
+        items.push({
+          idx,
+          rawKey: String(idx),
+          text: String(item).trim(),
+          hasExplicitKey: false,
+        });
+      }
+    });
+
+    const nonEmpty = items.filter((it) => it.text !== '');
+    if (nonEmpty.length === 0) return { map: undefined, keyMapping };
+
+    const allImplicit = nonEmpty.every((it) => !it.hasExplicitKey);
+    if (allImplicit) {
+      const prefixed = nonEmpty.map((it) => extractPrefixedOption(it.text));
+      const allPrefixed = prefixed.every((p): p is { letter: string; body: string } => p !== null);
+      const uniqueLetters = new Set(prefixed.map((p) => p?.letter));
+      if (allPrefixed && uniqueLetters.size === nonEmpty.length) {
+        const map: Record<string, string> = {};
+        nonEmpty.forEach((it, i) => {
+          const parsed = prefixed[i]!;
+          map[parsed.letter] = parsed.body;
+          keyMapping.set(String(it.idx), parsed.letter);
+          keyMapping.set(parsed.letter, parsed.letter);
+        });
+        return { map: sortCanonicalLetterMap(map), keyMapping };
+      }
+    }
+
+    const numericExplicit =
+      nonEmpty.every((it) => /^\d+$/.test(it.rawKey)) && nonEmpty.some((it) => it.hasExplicitKey);
+    const minExplicitNum = numericExplicit
+      ? Math.min(...nonEmpty.map((it) => Number(it.rawKey)))
+      : 0;
+    const maxExplicitNum = numericExplicit
+      ? Math.max(...nonEmpty.map((it) => Number(it.rawKey)))
+      : 0;
+
+    const map: Record<string, string> = {};
+    nonEmpty.forEach((it) => {
+      let letter: string;
+      if (it.hasExplicitKey) {
+        if (/^\d+$/.test(it.rawKey)) {
+          const num = Number(it.rawKey);
+          const mapped = fallbackKeyMapping?.get(it.rawKey);
+          if (mapped) {
+            letter = mapped;
+          } else if (minExplicitNum === 1 && maxExplicitNum <= 26) {
+            letter = indexToOptionLetter(num - 1);
+          } else if (num >= 0 && num < 26) {
+            letter = indexToOptionLetter(num);
+          } else {
+            letter = indexToOptionLetter(it.idx);
+          }
+        } else {
+          letter = cleanOptionKey(it.rawKey);
+        }
+        keyMapping.set(it.rawKey, letter);
+      } else {
+        letter = fallbackKeyMapping?.get(String(it.idx)) ?? indexToOptionLetter(it.idx);
+      }
+      keyMapping.set(String(it.idx), letter);
+      map[letter] = it.text;
+    });
+
+    return { map: sortCanonicalLetterMap(map), keyMapping };
+  }
+
+  const rawEntries = Object.entries(raw as Record<string, unknown>);
+  if (rawEntries.length === 0) return { map: undefined, keyMapping };
+
+  const entries = rawEntries
+    .map(([k, v]) => ({ rawKey: k.trim(), text: extractValueText(v) }))
+    .filter((e) => e.text !== '');
+  if (entries.length === 0) return { map: undefined, keyMapping };
+
+  const allNumericKeys = entries.every((e) => /^\d+$/.test(e.rawKey));
+  if (allNumericKeys) {
+    const sorted = [...entries].sort((a, b) => Number(a.rawKey) - Number(b.rawKey));
+
+    const prefixed = sorted.map((e) => extractPrefixedOption(e.text));
+    const allPrefixed = prefixed.every((p): p is { letter: string; body: string } => p !== null);
+    const uniqueLetters = new Set(prefixed.map((p) => p?.letter));
+    if (allPrefixed && uniqueLetters.size === sorted.length) {
+      const map: Record<string, string> = {};
+      sorted.forEach((e, i) => {
+        const parsed = prefixed[i]!;
+        map[parsed.letter] = parsed.body;
+        keyMapping.set(e.rawKey, parsed.letter);
+        keyMapping.set(parsed.letter, parsed.letter);
+      });
+      return { map: sortCanonicalLetterMap(map), keyMapping };
+    }
+
+    const nums = sorted.map((e) => Number(e.rawKey));
+    const minNum = nums[0];
+    const maxNum = nums[nums.length - 1];
+    const map: Record<string, string> = {};
+    sorted.forEach((e, idx) => {
+      const num = Number(e.rawKey);
+      let letter = fallbackKeyMapping?.get(e.rawKey);
+      if (!letter) {
+        if (minNum === 0 && maxNum < 26) {
+          letter = indexToOptionLetter(num);
+        } else if (minNum === 1 && maxNum <= 26) {
+          letter = indexToOptionLetter(num - 1);
+        } else {
+          letter = indexToOptionLetter(idx);
+        }
+      }
+      keyMapping.set(e.rawKey, letter);
+      map[letter] = e.text;
+    });
+    return { map: sortCanonicalLetterMap(map), keyMapping };
+  }
+
+  const map: Record<string, string> = {};
+  for (const e of entries) {
+    const letter = cleanOptionKey(e.rawKey);
+    keyMapping.set(e.rawKey, letter);
+    map[letter] = e.text;
+  }
+  return { map: sortCanonicalLetterMap(map), keyMapping };
+}
+
+export function normalizeOptionMap(raw: unknown): Record<string, string> | undefined {
+  return normalizeOptionRecord(raw).map;
+}
+
+export function normalizeObjectiveAnswer(
+  rawAnswer: unknown,
+  normalizedOptions: Record<string, string> | undefined,
+  keyMapping: Map<string, string>,
+): string | undefined {
+  if (rawAnswer === undefined || rawAnswer === null) return undefined;
+  const trimmed = String(rawAnswer).trim();
+  if (!trimmed) return '';
+  if (!normalizedOptions || Object.keys(normalizedOptions).length === 0) {
+    return cleanOptionKey(trimmed);
+  }
+
+  const mapped = keyMapping.get(trimmed);
+  if (mapped && mapped in normalizedOptions) {
+    return mapped;
+  }
+
+  const cleaned = cleanOptionKey(trimmed);
+  if (/^[A-Z]$/.test(cleaned)) {
+    const allLetterKeys = Object.keys(normalizedOptions).every((k) => /^[A-Z]$/.test(k));
+    if (cleaned in normalizedOptions || allLetterKeys) {
+      return cleaned;
+    }
+  }
+
+  const prefixed = extractPrefixedOption(trimmed);
+  if (prefixed && normalizedOptions[prefixed.letter] === prefixed.body) {
+    return prefixed.letter;
+  }
+
+  if (/^[A-Za-z](?:[\s,，、;；/]+[A-Za-z])+$/.test(trimmed)) {
+    const letters = trimmed.toUpperCase().replace(/[^A-Z]/g, '');
+    if (letters && [...letters].every((ch) => ch in normalizedOptions)) {
+      return letters;
+    }
+  }
+
+  const exactMatches = Object.entries(normalizedOptions).filter(([, text]) => text === trimmed);
+  if (exactMatches.length === 1) {
+    return exactMatches[0][0];
+  }
+
+  return trimmed;
+}
+
+export function isObjectiveAnswerCorrect(
+  userAnswer: string | undefined,
+  expectedAnswer: string | undefined,
+): boolean {
+  const actual = (userAnswer ?? '').trim().toUpperCase();
+  const expected = (expectedAnswer ?? '').trim().toUpperCase();
+  return Boolean(actual && expected && actual === expected);
+}
+
+function isSameOptionMap(
+  raw: unknown,
+  normalized: Record<string, string> | undefined,
+): boolean {
+  if (Array.isArray(raw)) return false;
+  if (!raw && !normalized) return true;
+  if (!raw || !normalized || typeof raw !== 'object') return false;
+  const rawObj = raw as Record<string, unknown>;
+  const rawKeys = Object.keys(rawObj);
+  const normKeys = Object.keys(normalized);
+  if (rawKeys.length !== normKeys.length) return false;
+  for (let i = 0; i < rawKeys.length; i += 1) {
+    if (rawKeys[i] !== normKeys[i] || rawObj[rawKeys[i]] !== normalized[normKeys[i]]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function normalizeQuestion(question: Question): { question: Question; changed: boolean } {
+  const optsResult = normalizeOptionRecord(question.options);
+  const oaResult = normalizeOptionRecord(question.optionAnalysis, optsResult.keyMapping);
+  const isObj =
+    Boolean(optsResult.map && Object.keys(optsResult.map).length > 0) ||
+    ['A1', 'A2', 'A3', 'B'].includes(question.questionType);
+  const nextAnswer = isObj
+    ? normalizeObjectiveAnswer(question.answer, optsResult.map, optsResult.keyMapping)
+    : question.answer;
+
+  const changed =
+    !isSameOptionMap(question.options, optsResult.map) ||
+    !isSameOptionMap(question.optionAnalysis, oaResult.map) ||
+    question.answer !== nextAnswer;
+
+  if (!changed) {
+    return { question, changed: false };
+  }
+
+  return {
+    question: {
+      ...question,
+      options: optsResult.map,
+      optionAnalysis: oaResult.map,
+      answer: nextAnswer,
+    },
+    changed: true,
+  };
+}
+
+export function normalizeCourseBank(bank: CourseBank): { bank: CourseBank; changed: boolean } {
+  if (!Array.isArray(bank.questions)) {
+    return { bank, changed: false };
+  }
+  let changed = false;
+  const nextQuestions = bank.questions.map((q) => {
+    const res = normalizeQuestion(q);
+    if (res.changed) changed = true;
+    return res.question;
+  });
+  if (!changed) {
+    return { bank, changed: false };
+  }
+  return {
+    bank: {
+      ...bank,
+      questions: nextQuestions,
+    },
+    changed: true,
+  };
+}
+
+export function mapLegacyNumericOptionKey(
+  key: string,
+  question: Question | undefined,
+): string {
+  const trimmed = key.trim();
+  if (!question || !question.options || Object.keys(question.options).length === 0) {
+    return key;
+  }
+  if (trimmed in question.options) return trimmed;
+  if (/^\d+$/.test(trimmed)) {
+    const letter = indexToOptionLetter(Number(trimmed));
+    if (letter in question.options) return letter;
+  }
+  const upper = trimmed.toUpperCase();
+  if (upper in question.options) return upper;
+  return key;
+}
+
+export function normalizeCourseUserData(
+  data: CourseUserData,
+  bank: CourseBank | undefined,
+): { data: CourseUserData; changed: boolean } {
+  if (!bank) return { data, changed: false };
+
+  const questionMap = new Map(bank.questions.map((q) => [q.id, q]));
+  let changed = false;
+
+  const nextEliminated: Record<string, string[]> = {};
+  for (const [qId, letters] of Object.entries(data.eliminated ?? {})) {
+    if (!Array.isArray(letters)) continue;
+    const q = questionMap.get(qId);
+    const mapped = Array.from(
+      new Set(letters.map((l) => mapLegacyNumericOptionKey(String(l), q))),
+    );
+    if (mapped.length !== letters.length || mapped.some((l, i) => l !== letters[i])) {
+      changed = true;
+    }
+    if (mapped.length > 0) nextEliminated[qId] = mapped;
+  }
+
+  const nextRecords: CourseUserData['records'] = {};
+  for (const [qId, rec] of Object.entries(data.records ?? {})) {
+    const q = questionMap.get(qId);
+    if (rec && typeof rec.lastAnswer === 'string') {
+      const mappedAnswer = mapLegacyNumericOptionKey(rec.lastAnswer, q);
+      if (mappedAnswer !== rec.lastAnswer) {
+        changed = true;
+        nextRecords[qId] = { ...rec, lastAnswer: mappedAnswer };
+        continue;
+      }
+    }
+    nextRecords[qId] = rec;
+  }
+
+  if (!changed) {
+    return { data, changed: false };
+  }
+
+  return {
+    data: {
+      ...data,
+      records: nextRecords,
+      eliminated: nextEliminated,
+    },
+    changed: true,
+  };
+}
+
 export const SAMPLE_TEXT_TEMPLATE = `【A1】1
 章节：神经病学总论
 考点：上运动神经元与下运动神经元鉴别
@@ -144,7 +621,7 @@ export function parseTextToBank(options: {
       const rawLine = lines[i].trim();
       if (!rawLine) continue;
 
-      const optMatch = rawLine.match(/^([A-E])[\.、．:：\s]+(.+)$/);
+      const optMatch = rawLine.match(/^([A-H])[\.、．:：\s]+(.+)$/);
       if (optMatch && section !== 'optionAnalysis') {
         opts[optMatch[1]] = optMatch[2].trim();
         section = 'none';
@@ -152,7 +629,7 @@ export function parseTextToBank(options: {
       }
 
       if (section === 'optionAnalysis') {
-        const oaMatch = rawLine.match(/^([A-E])[\.、．:：\s]+(.+)$/);
+        const oaMatch = rawLine.match(/^([A-H])[\.、．:：\s]+(.+)$/);
         if (oaMatch) {
           optionAnalysis[oaMatch[1]] = oaMatch[2].trim();
           continue;
@@ -255,7 +732,7 @@ export function parseTextToBank(options: {
       group: group || undefined,
       caseStem: caseStem || undefined,
       options: isObj ? opts : undefined,
-      answer: isObj ? answer.toUpperCase().replace(/[^A-E]/g, '') : answer,
+      answer: isObj ? answer.toUpperCase().replace(/[^A-H]/g, '') : answer,
       optionAnalysis: Object.keys(optionAnalysis).length > 0 ? optionAnalysis : undefined,
       explanation: explanation || undefined,
       commonMistakes: commonMistakes || undefined,
@@ -366,24 +843,32 @@ export function parseAndValidateJsonImport(jsonText: string): NormalizedImport {
       const q = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
       const chapter = String(q.chapter || '未分章节').trim();
       chapterNames.add(chapter);
+      const questionType = String(q.questionType || 'A1');
+      const optsResult = normalizeOptionRecord(q.options);
+      const oaResult = normalizeOptionRecord(
+        q.optionAnalysis ?? q.option_analysis,
+        optsResult.keyMapping,
+      );
+      const isObj =
+        Boolean(optsResult.map && Object.keys(optsResult.map).length > 0) ||
+        ['A1', 'A2', 'A3', 'B'].includes(questionType);
+      const answer = isObj
+        ? normalizeObjectiveAnswer(q.answer, optsResult.map, optsResult.keyMapping)
+        : q.answer !== undefined && q.answer !== null
+          ? String(q.answer)
+          : undefined;
       return {
         id: String(q.id || `Q${idx + 1}`),
-        questionType: String(q.questionType || 'A1'),
+        questionType,
         points: Number(q.points) || 1,
         subject: q.subject ? String(q.subject) : subject,
         difficulty: q.difficulty ? String(q.difficulty) : undefined,
         stem: String(q.stem || '').trim(),
         group: q.group ? String(q.group) : undefined,
         caseStem: q.caseStem ? String(q.caseStem) : undefined,
-        options:
-          q.options && typeof q.options === 'object'
-            ? (q.options as Record<string, string>)
-            : undefined,
-        answer: q.answer !== undefined ? String(q.answer) : undefined,
-        optionAnalysis:
-          q.optionAnalysis && typeof q.optionAnalysis === 'object'
-            ? (q.optionAnalysis as Record<string, string>)
-            : undefined,
+        options: optsResult.map,
+        answer,
+        optionAnalysis: oaResult.map,
         explanation: q.explanation ? String(q.explanation) : undefined,
         commonMistakes: q.commonMistakes ? String(q.commonMistakes) : undefined,
         reference: q.reference ? String(q.reference) : undefined,
@@ -431,7 +916,7 @@ export function parseAndValidateJsonImport(jsonText: string): NormalizedImport {
 
   let normalizedData: Partial<CourseUserData> | undefined;
   if (dataCandidate) {
-    normalizedData = {
+    const rawUserData: CourseUserData = {
       records:
         dataCandidate.records && typeof dataCandidate.records === 'object'
           ? (dataCandidate.records as CourseUserData['records'])
@@ -443,6 +928,9 @@ export function parseAndValidateJsonImport(jsonText: string): NormalizedImport {
           ? (dataCandidate.eliminated as Record<string, string[]>)
           : {},
     };
+    normalizedData = normalizedBank
+      ? normalizeCourseUserData(rawUserData, normalizedBank).data
+      : rawUserData;
   }
 
   const kind: NormalizedImport['kind'] =

@@ -220,7 +220,7 @@ export function LibraryStudio({
                   type="button"
                   className="btn btn-outline"
                   onClick={() => {
-                    const payload = buildExportJson({ bank: b, data: loadCourseData(b.id) });
+                    const payload = buildExportJson({ bank: b, data: loadCourseData(b.id, b) });
                     downloadTextFile(`${b.name}-完整备份.json`, payload);
                     onNotify(`已导出「${b.name}」完整备份`);
                   }}

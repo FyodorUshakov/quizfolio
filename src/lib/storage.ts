@@ -1,5 +1,10 @@
 import { DEMO_BANK, DEMO_COURSE_ID } from '../data/demoBank';
 import type { CourseBank, CourseUserData, PracticeSession } from '../types/zhixu';
+import {
+  mapLegacyNumericOptionKey,
+  normalizeCourseBank,
+  normalizeCourseUserData,
+} from './bankParser';
 import { createEmptyUserData } from './spacedRepetition';
 
 const BANKS_KEY = 'zhixu.studio.banks.v1';
@@ -16,7 +21,16 @@ export function loadAllBanks(): CourseBank[] {
     }
     const parsed = JSON.parse(raw) as CourseBank[];
     if (Array.isArray(parsed) && parsed.length > 0) {
-      return parsed;
+      let changed = false;
+      const normalized = parsed.map((bank) => {
+        const res = normalizeCourseBank(bank);
+        if (res.changed) changed = true;
+        return res.bank;
+      });
+      if (changed) {
+        saveAllBanks(normalized);
+      }
+      return normalized;
     }
   } catch {
     // fallback to demo bank
@@ -33,11 +47,12 @@ export function saveAllBanks(banks: CourseBank[]): void {
 }
 
 export function upsertBank(banks: CourseBank[], nextBank: CourseBank): CourseBank[] {
-  const idx = banks.findIndex((b) => b.id === nextBank.id);
+  const normalizedBank = normalizeCourseBank(nextBank).bank;
+  const idx = banks.findIndex((b) => b.id === normalizedBank.id);
   const updated =
     idx >= 0
-      ? banks.map((b, i) => (i === idx ? { ...nextBank, updatedAt: Date.now() } : b))
-      : [...banks, { ...nextBank, updatedAt: Date.now() }];
+      ? banks.map((b, i) => (i === idx ? { ...normalizedBank, updatedAt: Date.now() } : b))
+      : [...banks, { ...normalizedBank, updatedAt: Date.now() }];
   saveAllBanks(updated);
   return updated;
 }
@@ -61,18 +76,24 @@ export function restoreDemoBank(banks: CourseBank[]): CourseBank[] {
   return updated;
 }
 
-export function loadCourseData(courseId: string): CourseUserData {
+export function loadCourseData(courseId: string, bank?: CourseBank): CourseUserData {
   try {
     const raw = localStorage.getItem(`${DATA_PREFIX}${courseId}`);
     if (!raw) return createEmptyUserData();
     const parsed = JSON.parse(raw) as Partial<CourseUserData>;
-    return {
+    const data: CourseUserData = {
       records: parsed.records ?? {},
       stars: Array.isArray(parsed.stars) ? parsed.stars : [],
       flags: Array.isArray(parsed.flags) ? parsed.flags : [],
       eliminated: parsed.eliminated ?? {},
       theme: parsed.theme,
     };
+
+    const { data: normalized, changed } = normalizeCourseUserData(data, bank);
+    if (changed) {
+      saveCourseData(courseId, normalized);
+    }
+    return normalized;
   } catch {
     return createEmptyUserData();
   }
@@ -86,11 +107,32 @@ export function saveCourseData(courseId: string, data: CourseUserData): void {
   }
 }
 
-export function loadCourseSession(courseId: string): PracticeSession | null {
+export function loadCourseSession(courseId: string, bank?: CourseBank): PracticeSession | null {
   try {
     const raw = localStorage.getItem(`${SESSION_PREFIX}${courseId}`);
     if (!raw) return null;
-    return JSON.parse(raw) as PracticeSession;
+    const session = JSON.parse(raw) as PracticeSession;
+    if (!bank || !session || typeof session.answers !== 'object' || !session.answers) {
+      return session;
+    }
+
+    const questionMap = new Map(bank.questions.map((q) => [q.id, q]));
+    let changed = false;
+    const nextAnswers: Record<string, string> = {};
+    for (const [qId, ans] of Object.entries(session.answers)) {
+      const q = questionMap.get(qId);
+      const mapped = typeof ans === 'string' ? mapLegacyNumericOptionKey(ans, q) : ans;
+      if (mapped !== ans) changed = true;
+      nextAnswers[qId] = mapped;
+    }
+
+    if (changed) {
+      const migrated: PracticeSession = { ...session, answers: nextAnswers };
+      saveCourseSession(courseId, migrated);
+      return migrated;
+    }
+
+    return session;
   } catch {
     return null;
   }

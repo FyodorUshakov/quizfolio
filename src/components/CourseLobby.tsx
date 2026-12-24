@@ -93,7 +93,7 @@ export function CourseLobby({
           ) : (
             <div className="course-grid">
               {banks.map((bank) => {
-                const data = loadCourseData(bank.id);
+                const data = loadCourseData(bank.id, bank);
                 const metrics = computeCourseMetrics(bank, data);
                 return (
                   <button

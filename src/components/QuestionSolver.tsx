@@ -15,6 +15,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { COPY } from '../config/copy';
 import { useLongPressOption } from '../hooks/useLongPress';
+import { isObjectiveAnswerCorrect, normalizeOptionMap } from '../lib/bankParser';
 import type { CourseBank, CourseUserData, PracticeSession, Question } from '../types/zhixu';
 import { isObjectiveQuestion } from '../types/zhixu';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -163,7 +164,7 @@ export function QuestionSolver({
       submittedIds[q.id] = true;
       if (isObjectiveQuestion(q)) {
         const ans = session.answers[q.id] ?? '';
-        const isRight = Boolean(ans && q.answer && ans.toUpperCase() === q.answer.toUpperCase());
+        const isRight = isObjectiveAnswerCorrect(ans, q.answer);
         onSubmitAnswer(q, isRight ? q.points || 1 : 0, ans);
       }
     }
@@ -181,6 +182,19 @@ export function QuestionSolver({
       finalizeExam();
     }
   }, [finalizeExam, isExamActive, remainingSec]);
+
+  const normalizedOptions = useMemo(
+    () => normalizeOptionMap(currentQuestion?.options),
+    [currentQuestion?.options],
+  );
+  const normalizedOptionAnalysis = useMemo(
+    () => normalizeOptionMap(currentQuestion?.optionAnalysis),
+    [currentQuestion?.optionAnalysis],
+  );
+  const optionEntries = useMemo(
+    () => Object.entries(normalizedOptions ?? {}),
+    [normalizedOptions],
+  );
 
   const currentAnswer = currentQuestion ? session.answers[currentQuestion.id] ?? '' : '';
   const isSubmitted = currentQuestion
@@ -233,9 +247,7 @@ export function QuestionSolver({
     if (!currentQuestion) return;
     if (isObjectiveQuestion(currentQuestion)) {
       if (!currentAnswer) return;
-      const isRight =
-        Boolean(currentQuestion.answer) &&
-        currentAnswer.toUpperCase() === currentQuestion.answer?.toUpperCase();
+      const isRight = isObjectiveAnswerCorrect(currentAnswer, currentQuestion.answer);
       onSubmitAnswer(currentQuestion, isRight ? currentQuestion.points || 1 : 0, currentAnswer);
       onUpdateSession({
         ...session,
@@ -284,10 +296,15 @@ export function QuestionSolver({
       if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT') return;
 
       const key = e.key.toUpperCase();
-      if (isObjectiveQuestion(currentQuestion) && !isSubmitted) {
-        const mapNum: Record<string, string> = { '1': 'A', '2': 'B', '3': 'C', '4': 'D', '5': 'E' };
-        const letter = ['A', 'B', 'C', 'D', 'E'].includes(key) ? key : mapNum[e.key];
-        if (letter && currentQuestion.options?.[letter]) {
+      if (isObjectiveQuestion(currentQuestion) && !isSubmitted && normalizedOptions) {
+        const digitIdx = /^[1-9]$/.test(e.key) ? Number(e.key) - 1 : -1;
+        const letter =
+          key.length === 1 && normalizedOptions[key]
+            ? key
+            : digitIdx >= 0
+              ? optionEntries[digitIdx]?.[0]
+              : undefined;
+        if (letter && normalizedOptions[letter]) {
           e.preventDefault();
           if (e.shiftKey) {
             handleEliminateOption(letter);
@@ -333,8 +350,10 @@ export function QuestionSolver({
     handleSubmitCurrent,
     isExamActive,
     isSubmitted,
+    normalizedOptions,
     onToggleFlag,
     onToggleStar,
+    optionEntries,
     session.currentIndex,
     showSummary,
     total,
@@ -362,7 +381,7 @@ export function QuestionSolver({
       possible += maxP;
       if (isObjectiveQuestion(q)) {
         const ans = session.answers[q.id] ?? '';
-        const right = Boolean(ans && q.answer && ans.toUpperCase() === q.answer.toUpperCase());
+        const right = isObjectiveAnswerCorrect(ans, q.answer);
         if (right) earned += maxP;
         else wrongIds.push(q.id);
       } else {
@@ -423,15 +442,10 @@ export function QuestionSolver({
   }
 
   const objective = isObjectiveQuestion(currentQuestion);
-  const optionEntries = Object.entries(currentQuestion.options ?? {});
   const isCorrect =
     objective &&
     isSubmitted &&
-    Boolean(
-      currentAnswer &&
-        currentQuestion.answer &&
-        currentAnswer.toUpperCase() === currentQuestion.answer.toUpperCase(),
-    );
+    isObjectiveAnswerCorrect(currentAnswer, currentQuestion.answer);
 
   const unansweredCount = questions.filter((q) => !session.answers[q.id]?.trim()).length;
 
@@ -489,7 +503,7 @@ export function QuestionSolver({
               if (idx === session.currentIndex) cellClasses.push('current');
               if (flagged) cellClasses.push('flagged');
               if (sub && isObjectiveQuestion(q)) {
-                const ok = ans && q.answer && ans.toUpperCase() === q.answer.toUpperCase();
+                const ok = isObjectiveAnswerCorrect(ans, q.answer);
                 cellClasses.push(ok ? 'right' : 'wrong');
               } else if (ans) {
                 cellClasses.push('answered');
@@ -571,13 +585,10 @@ export function QuestionSolver({
                   key={letter}
                   letter={letter}
                   text={text}
-                  selected={currentAnswer === letter}
+                  selected={currentAnswer.trim().toUpperCase() === letter.toUpperCase()}
                   eliminated={eliminatedList.includes(letter)}
                   submitted={isSubmitted}
-                  isCorrectAnswer={
-                    Boolean(currentQuestion.answer) &&
-                    currentQuestion.answer?.toUpperCase() === letter.toUpperCase()
-                  }
+                  isCorrectAnswer={isObjectiveAnswerCorrect(letter, currentQuestion.answer)}
                   onSelect={handleSelectOption}
                   onToggleEliminate={handleEliminateOption}
                 />
@@ -669,11 +680,11 @@ export function QuestionSolver({
             </div>
           ) : null}
 
-          {currentQuestion.optionAnalysis && Object.keys(currentQuestion.optionAnalysis).length > 0 ? (
+          {normalizedOptionAnalysis && Object.keys(normalizedOptionAnalysis).length > 0 ? (
             <div className="stack-xs" style={{ gap: 6 }}>
               <h3 style={{ fontSize: 14.5, fontWeight: 700 }}>{COPY.solver.optionAnalysisHeading}</h3>
               <div className="stack-xs" style={{ gap: 6 }}>
-                {Object.entries(currentQuestion.optionAnalysis).map(([k, v]) => (
+                {Object.entries(normalizedOptionAnalysis).map(([k, v]) => (
                   <div
                     key={k}
                     className="row"

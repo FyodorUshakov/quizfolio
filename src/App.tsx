@@ -9,6 +9,7 @@ import { SettingsView } from './components/SettingsView';
 import { StudyHome } from './components/StudyHome';
 import { WorkspaceShell } from './components/WorkspaceShell';
 import { COPY } from './config/copy';
+import { normalizeCourseUserData } from './lib/bankParser';
 import {
   computeCourseMetrics,
   createEmptyUserData,
@@ -107,8 +108,9 @@ export function App() {
   // Load course user data & draft session when entering a course
   useEffect(() => {
     if (route.view === 'course') {
-      setCourseData(loadCourseData(route.courseId));
-      setActiveSession(loadCourseSession(route.courseId));
+      const targetBank = banks.find((b) => b.id === route.courseId);
+      setCourseData(loadCourseData(route.courseId, targetBank));
+      setActiveSession(loadCourseSession(route.courseId, targetBank));
     }
   }, [route.view === 'course' ? route.courseId : '']);
 
@@ -197,7 +199,7 @@ export function App() {
   const handleImportBank = (bank: CourseBank, data?: Partial<CourseUserData>) => {
     setBanks((prev) => upsertBank(prev, bank));
     if (data) {
-      const existing = loadCourseData(bank.id);
+      const existing = loadCourseData(bank.id, bank);
       saveCourseData(bank.id, {
         records: { ...existing.records, ...(data.records ?? {}) },
         stars: Array.from(new Set([...existing.stars, ...(data.stars ?? [])])),
@@ -443,17 +445,24 @@ export function App() {
                 theme={theme}
                 onChangeTheme={handleChangeTheme}
                 onImportToCourse={(importedBank, importedData) => {
+                  const targetBank = importedBank
+                    ? { ...importedBank, id: activeBank.id }
+                    : activeBank;
                   if (importedBank) {
-                    const targetBank = { ...importedBank, id: activeBank.id };
                     setBanks((prev) => upsertBank(prev, targetBank));
                   }
                   if (importedData) {
-                    persistCourseData(activeBank.id, (prev) => ({
-                      records: { ...prev.records, ...(importedData.records ?? {}) },
-                      stars: Array.from(new Set([...prev.stars, ...(importedData.stars ?? [])])),
-                      flags: Array.from(new Set([...prev.flags, ...(importedData.flags ?? [])])),
-                      eliminated: { ...prev.eliminated, ...(importedData.eliminated ?? {}) },
-                    }));
+                    persistCourseData(activeBank.id, (prev) =>
+                      normalizeCourseUserData(
+                        {
+                          records: { ...prev.records, ...(importedData.records ?? {}) },
+                          stars: Array.from(new Set([...prev.stars, ...(importedData.stars ?? [])])),
+                          flags: Array.from(new Set([...prev.flags, ...(importedData.flags ?? [])])),
+                          eliminated: { ...prev.eliminated, ...(importedData.eliminated ?? {}) },
+                        },
+                        targetBank,
+                      ).data,
+                    );
                   }
                 }}
                 onResetCourseProgress={() => {

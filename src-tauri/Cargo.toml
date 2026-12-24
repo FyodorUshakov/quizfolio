@@ -1,6 +1,6 @@
 [package]
 name = "zhixu-studio"
-version = "1.0.0"
+version = "1.0.1"
 description = "题册 QuizFolio · 本地刷题与复习"
 authors = ["QuizFolio"]
 edition = "2021"
