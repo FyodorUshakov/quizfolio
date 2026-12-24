@@ -1,5 +1,6 @@
 import {
   ArrowRight,
+  Download,
   FilePlus2,
   FolderCog,
   GraduationCap,
@@ -8,6 +9,7 @@ import {
   Sun,
   Upload,
 } from 'lucide-react';
+import { useRef } from 'react';
 import { COPY } from '../config/copy';
 import { computeCourseMetrics } from '../lib/spacedRepetition';
 import { loadCourseData } from '../lib/storage';
@@ -20,6 +22,8 @@ interface CourseLobbyProps {
   onToggleTheme: () => void;
   onSelectCourse: (courseId: string) => void;
   onOpenLibrary: (tab: LibraryTab) => void;
+  onExportAll: () => void;
+  onImportFiles: (files: FileList) => void;
 }
 
 export function CourseLobby({
@@ -28,7 +32,11 @@ export function CourseLobby({
   onToggleTheme,
   onSelectCourse,
   onOpenLibrary,
+  onExportAll,
+  onImportFiles,
 }: CourseLobbyProps) {
+  const quickImportRef = useRef<HTMLInputElement | null>(null);
+
   return (
     <div style={{ minHeight: '100dvh', display: 'flex', flexDirection: 'column' }}>
       <header className="site-header">
@@ -76,19 +84,63 @@ export function CourseLobby({
               <h1 style={{ fontSize: 28, fontWeight: 600 }}>{COPY.lobby.coursesHeading}</h1>
               <p className="subtle-text">{COPY.brand.storageBadge}</p>
             </div>
+
+            <div className="row wrap" style={{ gap: 8 }}>
+              <input
+                ref={quickImportRef}
+                type="file"
+                accept=".json,application/json"
+                multiple
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  if (e.target.files && e.target.files.length > 0) {
+                    onImportFiles(e.target.files);
+                  }
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-tonal"
+                onClick={() => quickImportRef.current?.click()}
+                title="一键导入全量备份，或同时多选多个科目 JSON 文件"
+              >
+                <Upload size={15} />
+                <span>{COPY.lobby.importAllBtn}</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline"
+                disabled={banks.length === 0}
+                onClick={onExportAll}
+                title="一键导出所有科目题库与学习记录"
+              >
+                <Download size={15} />
+                <span>{COPY.lobby.exportAllBtn}</span>
+              </button>
+            </div>
           </div>
 
           {banks.length === 0 ? (
             <div className="surface-card stack-sm" style={{ alignItems: 'flex-start' }}>
               <p className="muted">{COPY.lobby.coursesEmpty}</p>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => onOpenLibrary('import')}
-              >
-                <Upload size={15} />
-                <span>{COPY.lobby.customActions.import.title}</span>
-              </button>
+              <div className="row wrap" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => quickImportRef.current?.click()}
+                >
+                  <Upload size={15} />
+                  <span>{COPY.lobby.importAllBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={() => onOpenLibrary('import')}
+                >
+                  <span>{COPY.lobby.customActions.import.title}</span>
+                </button>
+              </div>
             </div>
           ) : (
             <div className="course-grid">

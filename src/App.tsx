@@ -9,17 +9,21 @@ import { SettingsView } from './components/SettingsView';
 import { StudyHome } from './components/StudyHome';
 import { WorkspaceShell } from './components/WorkspaceShell';
 import { COPY } from './config/copy';
-import { normalizeCourseUserData } from './lib/bankParser';
+import { buildExportJson, parseAndValidateJsonImport } from './lib/bankParser';
 import {
   computeCourseMetrics,
   createEmptyUserData,
   updateRecordOnSubmit,
 } from './lib/spacedRepetition';
 import {
+  buildWorkspaceBackupPayload,
   deleteBank,
+  downloadTextFile,
+  importCoursesBatch,
   loadAllBanks,
   loadCourseData,
   loadCourseSession,
+  mergeCourseUserData,
   restoreDemoBank,
   saveCourseData,
   saveCourseSession,
@@ -34,6 +38,7 @@ import {
   toggleQuickTheme,
 } from './lib/theme';
 import type {
+  CourseBackupEntry,
   CourseBank,
   CourseUserData,
   LibraryTab,
@@ -200,14 +205,112 @@ export function App() {
     setBanks((prev) => upsertBank(prev, bank));
     if (data) {
       const existing = loadCourseData(bank.id, bank);
-      saveCourseData(bank.id, {
-        records: { ...existing.records, ...(data.records ?? {}) },
-        stars: Array.from(new Set([...existing.stars, ...(data.stars ?? [])])),
-        flags: Array.from(new Set([...existing.flags, ...(data.flags ?? [])])),
-        eliminated: { ...existing.eliminated, ...(data.eliminated ?? {}) },
-      });
+      saveCourseData(bank.id, mergeCourseUserData(existing, data, bank));
     }
   };
+
+  const handleExportAllWorkspace = useCallback(() => {
+    if (banks.length === 0) {
+      notify('当前没有可导出的课程题库');
+      return;
+    }
+    const payload = buildWorkspaceBackupPayload(banks, theme);
+    const dateStr = new Date().toISOString().slice(0, 10);
+    downloadTextFile(`题册-全量备份-${dateStr}.json`, buildExportJson(payload));
+    const totalQuestions = banks.reduce((sum, b) => sum + b.questions.length, 0);
+    notify(`已一键导出全部 ${banks.length} 门课程（共 ${totalQuestions} 题）完整备份`);
+  }, [banks, notify, theme]);
+
+  const handleImportWorkspace = useCallback(
+    (entries: CourseBackupEntry[], importedTheme?: ThemePreference) => {
+      if (entries.length === 0) return;
+      const summary = importCoursesBatch(banks, entries);
+      setBanks(summary.banks);
+      if (importedTheme) {
+        setTheme(importedTheme);
+        applyThemePreference(importedTheme);
+      }
+      if (route.view === 'course') {
+        const updatedCurrent = summary.banks.find((b) => b.id === route.courseId);
+        if (updatedCurrent && entries.some((e) => e.bank.id === route.courseId)) {
+          setCourseData(loadCourseData(route.courseId, updatedCurrent));
+          setActiveSession(loadCourseSession(route.courseId, updatedCurrent));
+        }
+      }
+      const parts = [
+        `已一键导入 ${summary.importedCourseCount} 门课程（共 ${summary.totalQuestions} 题）`,
+      ];
+      if (summary.restoredDataCount > 0) {
+        parts.push(`含 ${summary.restoredDataCount} 门学习记录`);
+      }
+      notify(parts.join('，'));
+    },
+    [banks, notify, route],
+  );
+
+  const handleImportJsonFiles = useCallback(
+    async (files: FileList | File[]) => {
+      const fileArr = Array.from(files);
+      if (fileArr.length === 0) return;
+
+      const entries: CourseBackupEntry[] = [];
+      let importedTheme: ThemePreference | undefined;
+      const errors: string[] = [];
+      let skippedRecordsOnly = 0;
+
+      for (const file of fileArr) {
+        try {
+          const text = await file.text();
+          const normalized = parseAndValidateJsonImport(text);
+          if (normalized.kind === 'workspace' && normalized.courses) {
+            entries.push(...normalized.courses);
+            if (normalized.theme) importedTheme = normalized.theme;
+          } else if (normalized.bank) {
+            entries.push({
+              bank: normalized.bank,
+              data: normalized.data,
+              session: normalized.session,
+            });
+          } else if (normalized.kind === 'records') {
+            skippedRecordsOnly += 1;
+          }
+        } catch (err) {
+          errors.push(`${file.name}：${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+
+      if (entries.length > 0) {
+        const summary = importCoursesBatch(banks, entries);
+        setBanks(summary.banks);
+        if (importedTheme) {
+          setTheme(importedTheme);
+          applyThemePreference(importedTheme);
+        }
+        if (route.view === 'course') {
+          const updatedCurrent = summary.banks.find((b) => b.id === route.courseId);
+          if (updatedCurrent && entries.some((e) => e.bank.id === route.courseId)) {
+            setCourseData(loadCourseData(route.courseId, updatedCurrent));
+            setActiveSession(loadCourseSession(route.courseId, updatedCurrent));
+          }
+        }
+        const parts = [
+          `已一键导入 ${summary.importedCourseCount} 门课程（共 ${summary.totalQuestions} 题）`,
+        ];
+        if (summary.restoredDataCount > 0) {
+          parts.push(`含 ${summary.restoredDataCount} 门学习记录`);
+        }
+        if (errors.length > 0) {
+          parts.push(`${errors.length} 个文件失败`);
+        }
+        notify(parts.join('，'));
+      } else if (skippedRecordsOnly > 0 && errors.length === 0) {
+        notify('所选文件仅包含单科学习记录，请进入对应课程的「设置与数据」导入');
+      } else if (errors.length > 0) {
+        notify(`导入失败：${errors[0]}`);
+      }
+    },
+    [banks, notify, route],
+  );
 
   const handleDeleteBank = (bankId: string) => {
     setBanks((prev) => deleteBank(prev, bankId));
@@ -306,6 +409,8 @@ export function App() {
             setRoute({ view: 'course', courseId, tab: 'home', solving: false })
           }
           onOpenLibrary={(tab) => setRoute({ view: 'library', tab })}
+          onExportAll={handleExportAllWorkspace}
+          onImportFiles={(files) => void handleImportJsonFiles(files)}
         />
       ) : null}
 
@@ -316,6 +421,9 @@ export function App() {
           onChangeTab={(tab) => setRoute({ view: 'library', tab })}
           onBackToLobby={() => setRoute({ view: 'lobby' })}
           onImportBank={handleImportBank}
+          onImportWorkspace={handleImportWorkspace}
+          onImportFiles={handleImportJsonFiles}
+          onExportAll={handleExportAllWorkspace}
           onDeleteBank={handleDeleteBank}
           onOpenCourse={(courseId) =>
             setRoute({ view: 'course', courseId, tab: 'home', solving: false })
@@ -441,9 +549,12 @@ export function App() {
             {route.tab === 'settings' ? (
               <SettingsView
                 bank={activeBank}
+                allBanksCount={banks.length}
                 data={courseData}
                 theme={theme}
                 onChangeTheme={handleChangeTheme}
+                onExportAll={handleExportAllWorkspace}
+                onImportWorkspace={handleImportWorkspace}
                 onImportToCourse={(importedBank, importedData) => {
                   const targetBank = importedBank
                     ? { ...importedBank, id: activeBank.id }
@@ -453,15 +564,7 @@ export function App() {
                   }
                   if (importedData) {
                     persistCourseData(activeBank.id, (prev) =>
-                      normalizeCourseUserData(
-                        {
-                          records: { ...prev.records, ...(importedData.records ?? {}) },
-                          stars: Array.from(new Set([...prev.stars, ...(importedData.stars ?? [])])),
-                          flags: Array.from(new Set([...prev.flags, ...(importedData.flags ?? [])])),
-                          eliminated: { ...prev.eliminated, ...(importedData.eliminated ?? {}) },
-                        },
-                        targetBank,
-                      ).data,
+                      mergeCourseUserData(prev, importedData, targetBank),
                     );
                   }
                 }}

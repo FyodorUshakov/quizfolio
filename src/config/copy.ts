@@ -16,6 +16,8 @@ export const COPY = {
     coursesHeading: '我的课程',
     coursesEmpty: '暂无课程，可导入 JSON 题库或新建题库，所有数据以 JSON 格式保存在本地。',
     importQuickBtn: '导入题库',
+    exportAllBtn: '一键导出全部',
+    importAllBtn: '一键导入',
     demoTag: '示例',
     customTag: '自建',
     questionCountUnit: '道题目',
@@ -24,7 +26,7 @@ export const COPY = {
     customActions: {
       import: {
         title: '导入题库',
-        desc: '导入 JSON 题库或备份',
+        desc: '导入单科或多科全量备份',
       },
       make: {
         title: '制作题库',
@@ -163,14 +165,17 @@ export const COPY = {
     },
     dataHeading: '数据与备份',
     dataDesc: '数据存在本机，重装或换设备前请先备份。',
-    exportFull: '导出完整备份',
+    exportAll: '一键导出全部',
+    importAll: '一键导入全部',
+    exportFull: '导出当前课程备份',
     exportRecords: '仅导出学习记录',
     exportBank: '导出考纲与题库',
-    importAny: '导入题库、记录或完整备份',
+    importAny: '导入题库、记录或全量备份',
     resetProgress: '清空当前课程进度',
     restoreDemo: '恢复示例题库',
     shortcutsHeading: '快捷键与手势',
     shortcutsList: [
+      { keys: '左右滑动', desc: '切换上一题 / 下一题（触控）' },
       { keys: '长按 / 右键', desc: '排除或恢复选项' },
       { keys: 'A – E / 1 – 5', desc: '选择选项（Shift + 键排除）' },
       { keys: 'Enter', desc: '提交或下一题' },

@@ -1,9 +1,16 @@
 import { DEMO_BANK, DEMO_COURSE_ID } from '../data/demoBank';
-import type { CourseBank, CourseUserData, PracticeSession } from '../types/zhixu';
+import type {
+  CourseBackupEntry,
+  CourseBank,
+  CourseUserData,
+  PracticeSession,
+  ThemePreference,
+  ZhixuWorkspaceBackupPayload,
+} from '../types/zhixu';
 import {
-  mapLegacyNumericOptionKey,
   normalizeCourseBank,
   normalizeCourseUserData,
+  normalizePracticeSession,
 } from './bankParser';
 import { createEmptyUserData } from './spacedRepetition';
 
@@ -107,31 +114,46 @@ export function saveCourseData(courseId: string, data: CourseUserData): void {
   }
 }
 
+export function mergeCourseUserData(
+  existing: CourseUserData,
+  incoming: Partial<CourseUserData>,
+  bank?: CourseBank,
+): CourseUserData {
+  const mergedRecords: CourseUserData['records'] = { ...existing.records };
+  for (const [qId, rec] of Object.entries(incoming.records ?? {})) {
+    const prev = mergedRecords[qId];
+    if (!prev || (rec.lastAttemptAt ?? 0) >= (prev.lastAttemptAt ?? 0)) {
+      mergedRecords[qId] = rec;
+    }
+  }
+
+  const mergedEliminated: Record<string, string[]> = { ...existing.eliminated };
+  for (const [qId, letters] of Object.entries(incoming.eliminated ?? {})) {
+    if (!Array.isArray(letters)) continue;
+    const combined = Array.from(new Set([...(mergedEliminated[qId] ?? []), ...letters]));
+    if (combined.length > 0) mergedEliminated[qId] = combined;
+  }
+
+  const merged: CourseUserData = {
+    records: mergedRecords,
+    stars: Array.from(new Set([...existing.stars, ...(incoming.stars ?? [])])),
+    flags: Array.from(new Set([...existing.flags, ...(incoming.flags ?? [])])),
+    eliminated: mergedEliminated,
+    theme: incoming.theme ?? existing.theme,
+  };
+
+  return normalizeCourseUserData(merged, bank).data;
+}
+
 export function loadCourseSession(courseId: string, bank?: CourseBank): PracticeSession | null {
   try {
     const raw = localStorage.getItem(`${SESSION_PREFIX}${courseId}`);
     if (!raw) return null;
-    const session = JSON.parse(raw) as PracticeSession;
-    if (!bank || !session || typeof session.answers !== 'object' || !session.answers) {
-      return session;
+    const parsed = JSON.parse(raw) as unknown;
+    const { session, changed } = normalizePracticeSession(parsed, bank);
+    if (changed && session) {
+      saveCourseSession(courseId, session);
     }
-
-    const questionMap = new Map(bank.questions.map((q) => [q.id, q]));
-    let changed = false;
-    const nextAnswers: Record<string, string> = {};
-    for (const [qId, ans] of Object.entries(session.answers)) {
-      const q = questionMap.get(qId);
-      const mapped = typeof ans === 'string' ? mapLegacyNumericOptionKey(ans, q) : ans;
-      if (mapped !== ans) changed = true;
-      nextAnswers[qId] = mapped;
-    }
-
-    if (changed) {
-      const migrated: PracticeSession = { ...session, answers: nextAnswers };
-      saveCourseSession(courseId, migrated);
-      return migrated;
-    }
-
     return session;
   } catch {
     return null;
@@ -148,6 +170,93 @@ export function saveCourseSession(courseId: string, session: PracticeSession | n
   } catch {
     // ignore
   }
+}
+
+export function buildWorkspaceBackupPayload(
+  banks: CourseBank[],
+  theme?: ThemePreference,
+): ZhixuWorkspaceBackupPayload {
+  const courses: CourseBackupEntry[] = banks.map((rawBank) => {
+    const bank = normalizeCourseBank(rawBank).bank;
+    const data = loadCourseData(bank.id, bank);
+    const session = loadCourseSession(bank.id, bank);
+    return {
+      bank,
+      data,
+      session: session ?? undefined,
+    };
+  });
+
+  return {
+    format: 'zhixu.workspace.v1',
+    version: 1,
+    exportedAt: Date.now(),
+    theme,
+    courses,
+  };
+}
+
+export interface BatchImportSummary {
+  banks: CourseBank[];
+  importedCourseCount: number;
+  totalQuestions: number;
+  restoredDataCount: number;
+  restoredSessionCount: number;
+}
+
+export function importCoursesBatch(
+  existingBanks: CourseBank[],
+  entries: CourseBackupEntry[],
+): BatchImportSummary {
+  let nextBanks = [...existingBanks];
+  let totalQuestions = 0;
+  let restoredDataCount = 0;
+  let restoredSessionCount = 0;
+  const seenIds = new Set<string>();
+
+  for (const entry of entries) {
+    const bank = normalizeCourseBank(entry.bank).bank;
+    const idx = nextBanks.findIndex((b) => b.id === bank.id);
+    const stamped: CourseBank = { ...bank, updatedAt: Date.now() };
+    if (idx >= 0) {
+      nextBanks = nextBanks.map((b, i) => (i === idx ? stamped : b));
+    } else {
+      nextBanks = [...nextBanks, stamped];
+    }
+
+    if (!seenIds.has(bank.id)) {
+      seenIds.add(bank.id);
+      totalQuestions += bank.questions.length;
+    }
+
+    if (entry.data) {
+      const existingData = loadCourseData(bank.id, bank);
+      const merged = mergeCourseUserData(existingData, entry.data, bank);
+      saveCourseData(bank.id, merged);
+      restoredDataCount += 1;
+    }
+
+    if (entry.session) {
+      const normalized = normalizePracticeSession(entry.session, bank).session;
+      if (normalized) {
+        const existingSession = loadCourseSession(bank.id, bank);
+        if (!existingSession || (normalized.startedAt ?? 0) >= (existingSession.startedAt ?? 0)) {
+          saveCourseSession(bank.id, normalized);
+          restoredSessionCount += 1;
+        }
+      }
+    }
+  }
+
+  saveAllBanks(nextBanks);
+
+  return {
+    banks: nextBanks,
+    importedCourseCount: seenIds.size,
+    totalQuestions,
+    restoredDataCount,
+    restoredSessionCount,
+  };
 }
 
 export function downloadTextFile(filename: string, content: string, mime = 'application/json;charset=utf-8'): void {

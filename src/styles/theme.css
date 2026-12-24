@@ -1096,6 +1096,49 @@ h3 {
   gap: 12px;
 }
 
+.solver-swipe-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  touch-action: pan-y;
+  will-change: transform;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.solver-swipe-stage.is-dragging {
+  transition: none;
+}
+
+.solver-swipe-stage.swipe-enter-left {
+  animation: solver-slide-from-right 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.solver-swipe-stage.swipe-enter-right {
+  animation: solver-slide-from-left 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes solver-slide-from-right {
+  from {
+    opacity: 0.72;
+    transform: translate3d(26px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes solver-slide-from-left {
+  from {
+    opacity: 0.72;
+    transform: translate3d(-26px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 .case-box {
   background: var(--bg-subtle);
   border-left: 3px solid var(--blue-6);

@@ -26,6 +26,7 @@ export function useLongPressOption({
   const timerRef = useRef<number | null>(null);
   const startPointRef = useRef<{ x: number; y: number } | null>(null);
   const longPressFiredRef = useRef(false);
+  const movedRef = useRef(false);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -43,6 +44,7 @@ export function useLongPressOption({
       if (e.pointerType === 'mouse' && e.button !== 0) return;
 
       longPressFiredRef.current = false;
+      movedRef.current = false;
       startPointRef.current = { x: e.clientX, y: e.clientY };
       setIsPressing(true);
 
@@ -65,10 +67,11 @@ export function useLongPressOption({
 
   const onPointerMove = useCallback(
     (e: React.PointerEvent<HTMLButtonElement>) => {
-      if (!startPointRef.current || timerRef.current === null) return;
+      if (!startPointRef.current) return;
       const dx = Math.abs(e.clientX - startPointRef.current.x);
       const dy = Math.abs(e.clientY - startPointRef.current.y);
       if (dx > moveTolerancePx || dy > moveTolerancePx) {
+        movedRef.current = true;
         clearTimer();
       }
     },
@@ -101,10 +104,11 @@ export function useLongPressOption({
   const onClick = useCallback(
     (e: React.MouseEvent<HTMLButtonElement>) => {
       if (disabled) return;
-      if (longPressFiredRef.current) {
+      if (longPressFiredRef.current || movedRef.current) {
         e.preventDefault();
         e.stopPropagation();
         longPressFiredRef.current = false;
+        movedRef.current = false;
         return;
       }
       onShortClick();

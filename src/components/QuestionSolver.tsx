@@ -15,6 +15,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { COPY } from '../config/copy';
 import { useLongPressOption } from '../hooks/useLongPress';
+import { useSwipeNavigation } from '../hooks/useSwipeNavigation';
 import { isObjectiveAnswerCorrect, normalizeOptionMap } from '../lib/bankParser';
 import type { CourseBank, CourseUserData, PracticeSession, Question } from '../types/zhixu';
 import { isObjectiveQuestion } from '../types/zhixu';
@@ -283,10 +284,25 @@ export function QuestionSolver({
   const goIndex = useCallback(
     (idx: number) => {
       const clamped = Math.max(0, Math.min(total - 1, idx));
+      if (clamped === session.currentIndex) return;
       onUpdateSession({ ...session, currentIndex: clamped });
+      if (typeof window !== 'undefined' && window.scrollY > 80) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
     },
     [onUpdateSession, session, total],
   );
+
+  const canPrev = session.currentIndex > 0;
+  const canNext = session.currentIndex < total - 1;
+
+  const swipe = useSwipeNavigation({
+    disabled: showSummary || sheetOpen || confirmExamOpen || total <= 1,
+    canPrev,
+    canNext,
+    onPrev: () => goIndex(session.currentIndex - 1),
+    onNext: () => goIndex(session.currentIndex + 1),
+  });
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -526,6 +542,22 @@ export function QuestionSolver({
         </section>
       ) : null}
 
+      <div
+        className={[
+          'solver-swipe-stage',
+          swipe.isDragging ? 'is-dragging' : '',
+          swipe.enterDir === 'left' ? 'swipe-enter-left' : '',
+          swipe.enterDir === 'right' ? 'swipe-enter-right' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        style={
+          swipe.dragOffsetX !== 0
+            ? { transform: `translate3d(${swipe.dragOffsetX}px, 0, 0)` }
+            : undefined
+        }
+        {...swipe.handlers}
+      >
       <article className="surface-card stack-md" style={{ padding: '24px 22px' }}>
         <div className="between wrap">
           <div className="row wrap" style={{ gap: 8 }}>
@@ -724,6 +756,7 @@ export function QuestionSolver({
           </div>
         </section>
       ) : null}
+      </div>
 
       <footer className="between wrap">
         <button

@@ -1,12 +1,16 @@
 import type {
   ChapterMeta,
+  CourseBackupEntry,
   CourseBank,
   CourseUserData,
   ExamConfig,
+  PracticeSession,
   Question,
   ScoringPoint,
   SyllabusPoint,
+  ThemePreference,
   ZhixuExportPayload,
+  ZhixuWorkspaceBackupPayload,
 } from '../types/zhixu';
 
 export interface ParseResult {
@@ -786,10 +790,166 @@ export function parseTextToBank(options: {
 }
 
 export interface NormalizedImport {
-  kind: 'full' | 'bank' | 'records';
+  kind: 'workspace' | 'full' | 'bank' | 'records';
   bank?: CourseBank;
   data?: Partial<CourseUserData>;
+  session?: PracticeSession | null;
+  courses?: CourseBackupEntry[];
+  theme?: ThemePreference;
   warnings: string[];
+}
+
+function isThemePreference(v: unknown): v is ThemePreference {
+  return v === 'system' || v === 'light' || v === 'dark';
+}
+
+function normalizeRawBankCandidate(
+  bankCandidate: Record<string, unknown>,
+  warnings: string[],
+): CourseBank {
+  const rawQuestions = Array.isArray(bankCandidate.questions) ? bankCandidate.questions : [];
+  if (rawQuestions.length === 0) {
+    throw new Error('题库中不包含任何有效题目（questions 为空）。');
+  }
+
+  const name = String(bankCandidate.name || bankCandidate.subject || '导入课程').trim();
+  const subject = String(bankCandidate.subject || name).trim();
+  const id = String(bankCandidate.id || makeSlug(name));
+
+  const chapterNames = new Set<string>();
+  const questions: Question[] = rawQuestions.map((item, idx) => {
+    const q = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+    const chapter = String(q.chapter || '未分章节').trim();
+    chapterNames.add(chapter);
+    const questionType = String(q.questionType || 'A1');
+    const optsResult = normalizeOptionRecord(q.options);
+    const oaResult = normalizeOptionRecord(
+      q.optionAnalysis ?? q.option_analysis,
+      optsResult.keyMapping,
+    );
+    const isObj =
+      Boolean(optsResult.map && Object.keys(optsResult.map).length > 0) ||
+      ['A1', 'A2', 'A3', 'B'].includes(questionType);
+    const answer = isObj
+      ? normalizeObjectiveAnswer(q.answer, optsResult.map, optsResult.keyMapping)
+      : q.answer !== undefined && q.answer !== null
+        ? String(q.answer)
+        : undefined;
+    return {
+      id: String(q.id || `Q${idx + 1}`),
+      questionType,
+      points: Number(q.points) || 1,
+      subject: q.subject ? String(q.subject) : subject,
+      difficulty: q.difficulty ? String(q.difficulty) : undefined,
+      stem: String(q.stem || '').trim(),
+      group: q.group ? String(q.group) : undefined,
+      caseStem: q.caseStem ? String(q.caseStem) : undefined,
+      options: optsResult.map,
+      answer,
+      optionAnalysis: oaResult.map,
+      explanation: q.explanation ? String(q.explanation) : undefined,
+      commonMistakes: q.commonMistakes ? String(q.commonMistakes) : undefined,
+      reference: q.reference ? String(q.reference) : undefined,
+      referenceUrl: q.referenceUrl ? String(q.referenceUrl) : undefined,
+      tags: Array.isArray(q.tags) ? q.tags.map(String) : undefined,
+      scoringPoints: Array.isArray(q.scoringPoints)
+        ? (q.scoringPoints as ScoringPoint[])
+        : undefined,
+      clinicalNote: q.clinicalNote ? String(q.clinicalNote) : undefined,
+      pointId: q.pointId ? String(q.pointId) : undefined,
+      chapter,
+      topic: q.topic ? String(q.topic) : undefined,
+      knowledgePoint: q.knowledgePoint ? String(q.knowledgePoint) : undefined,
+      highFrequency: Boolean(q.highFrequency),
+    };
+  });
+
+  const chapters: ChapterMeta[] =
+    Array.isArray(bankCandidate.chapters) && bankCandidate.chapters.length > 0
+      ? (bankCandidate.chapters as ChapterMeta[])
+      : Array.from(chapterNames).map((c) => ({ name: c }));
+
+  const syllabus: SyllabusPoint[] = Array.isArray(bankCandidate.syllabus)
+    ? (bankCandidate.syllabus as SyllabusPoint[])
+    : [];
+
+  if (syllabus.length === 0) {
+    warnings.push(`题库「${name}」未包含独立考纲列表，考纲覆盖页将显示为空或按题目统计。`);
+  }
+
+  return {
+    id,
+    format: String(bankCandidate.format || 'zhixu.custom.v1'),
+    name,
+    version: Number(bankCandidate.version) || 1,
+    subject,
+    subtitle: bankCandidate.subtitle ? String(bankCandidate.subtitle) : undefined,
+    isBuiltin: bankCandidate.isBuiltin === true,
+    chapters,
+    syllabus,
+    questions,
+    exam: bankCandidate.exam as ExamConfig | undefined,
+    updatedAt: Date.now(),
+  };
+}
+
+function normalizeRawDataCandidate(
+  dataCandidate: Record<string, unknown>,
+  normalizedBank?: CourseBank,
+): CourseUserData {
+  const rawUserData: CourseUserData = {
+    records:
+      dataCandidate.records && typeof dataCandidate.records === 'object'
+        ? (dataCandidate.records as CourseUserData['records'])
+        : {},
+    stars: Array.isArray(dataCandidate.stars) ? dataCandidate.stars.map(String) : [],
+    flags: Array.isArray(dataCandidate.flags) ? dataCandidate.flags.map(String) : [],
+    eliminated:
+      dataCandidate.eliminated && typeof dataCandidate.eliminated === 'object'
+        ? (dataCandidate.eliminated as Record<string, string[]>)
+        : {},
+    theme: isThemePreference(dataCandidate.theme) ? dataCandidate.theme : undefined,
+  };
+  return normalizedBank
+    ? normalizeCourseUserData(rawUserData, normalizedBank).data
+    : rawUserData;
+}
+
+export function normalizePracticeSession(
+  rawSession: unknown,
+  bank?: CourseBank,
+): { session: PracticeSession | null; changed: boolean } {
+  if (!rawSession || typeof rawSession !== 'object' || Array.isArray(rawSession)) {
+    return { session: null, changed: false };
+  }
+  const s = rawSession as PracticeSession;
+  if (!Array.isArray(s.questionIds) || !s.answers || typeof s.answers !== 'object') {
+    return { session: null, changed: false };
+  }
+  if (!bank) {
+    return { session: s, changed: false };
+  }
+
+  const questionMap = new Map(bank.questions.map((q) => [q.id, q]));
+  let changed = false;
+  const nextAnswers: Record<string, string> = {};
+  for (const [qId, ans] of Object.entries(s.answers)) {
+    const q = questionMap.get(qId);
+    const mapped = typeof ans === 'string' ? mapLegacyNumericOptionKey(ans, q) : ans;
+    if (mapped !== ans) changed = true;
+    nextAnswers[qId] = mapped;
+  }
+
+  if (!changed) {
+    return { session: s, changed: false };
+  }
+  return {
+    session: {
+      ...s,
+      answers: nextAnswers,
+    },
+    changed: true,
+  };
 }
 
 export function parseAndValidateJsonImport(jsonText: string): NormalizedImport {
@@ -801,11 +961,108 @@ export function parseAndValidateJsonImport(jsonText: string): NormalizedImport {
   }
 
   if (!parsed || typeof parsed !== 'object') {
-    throw new Error('文件内容必须是有效的 JSON 对象。');
+    throw new Error('文件内容必须是有效的 JSON 对象或课程数组。');
+  }
+
+  const warnings: string[] = [];
+
+  // Case 0A: Direct array of courses/banks (e.g., [ { bank, data }, ... ] or [ { questions: [...] }, ... ])
+  if (Array.isArray(parsed)) {
+    const courses: CourseBackupEntry[] = [];
+    parsed.forEach((item, idx) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return;
+      const entryObj = item as Record<string, unknown>;
+      const rawBank =
+        entryObj.bank && typeof entryObj.bank === 'object'
+          ? (entryObj.bank as Record<string, unknown>)
+          : Array.isArray(entryObj.questions)
+            ? entryObj
+            : null;
+      if (!rawBank) {
+        warnings.push(`第 ${idx + 1} 项未包含有效题库字段，已跳过。`);
+        return;
+      }
+      const bank = normalizeRawBankCandidate(rawBank, warnings);
+      const rawData =
+        entryObj.data && typeof entryObj.data === 'object'
+          ? (entryObj.data as Record<string, unknown>)
+          : null;
+      const data = rawData ? normalizeRawDataCandidate(rawData, bank) : undefined;
+      const session = normalizePracticeSession(entryObj.session, bank).session;
+      courses.push({ bank, data, session });
+    });
+
+    if (courses.length === 0) {
+      throw new Error('数组中未识别到任何有效题库。');
+    }
+
+    return {
+      kind: 'workspace',
+      courses,
+      warnings,
+    };
   }
 
   const obj = parsed as Record<string, unknown>;
-  const warnings: string[] = [];
+
+  // Case 0B: Full workspace backup { format: 'zhixu.workspace.v1', courses: [...], theme?: ... }
+  //          or { banks: [...], dataByCourseId?: {...}, sessionsByCourseId?: {...} }
+  if (Array.isArray(obj.courses) || Array.isArray(obj.banks)) {
+    const rawList = (Array.isArray(obj.courses) ? obj.courses : obj.banks) as unknown[];
+    const dataMap =
+      (obj.dataByCourseId && typeof obj.dataByCourseId === 'object'
+        ? obj.dataByCourseId
+        : obj.userDataByCourseId && typeof obj.userDataByCourseId === 'object'
+          ? obj.userDataByCourseId
+          : null) as Record<string, unknown> | null;
+    const sessionMap =
+      (obj.sessionsByCourseId && typeof obj.sessionsByCourseId === 'object'
+        ? obj.sessionsByCourseId
+        : null) as Record<string, unknown> | null;
+
+    const courses: CourseBackupEntry[] = [];
+    rawList.forEach((item, idx) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return;
+      const entryObj = item as Record<string, unknown>;
+      const rawBank =
+        entryObj.bank && typeof entryObj.bank === 'object'
+          ? (entryObj.bank as Record<string, unknown>)
+          : Array.isArray(entryObj.questions)
+            ? entryObj
+            : null;
+      if (!rawBank) {
+        warnings.push(`备份中第 ${idx + 1} 门课程缺少题库内容，已跳过。`);
+        return;
+      }
+      const bank = normalizeRawBankCandidate(rawBank, warnings);
+      const rawData =
+        entryObj.data && typeof entryObj.data === 'object'
+          ? (entryObj.data as Record<string, unknown>)
+          : dataMap && dataMap[bank.id] && typeof dataMap[bank.id] === 'object'
+            ? (dataMap[bank.id] as Record<string, unknown>)
+            : null;
+      const data = rawData ? normalizeRawDataCandidate(rawData, bank) : undefined;
+      const rawSession =
+        entryObj.session !== undefined
+          ? entryObj.session
+          : sessionMap
+            ? sessionMap[bank.id]
+            : undefined;
+      const session = normalizePracticeSession(rawSession, bank).session;
+      courses.push({ bank, data, session });
+    });
+
+    if (courses.length === 0) {
+      throw new Error('全量备份中不包含任何有效课程题库。');
+    }
+
+    return {
+      kind: 'workspace',
+      courses,
+      theme: isThemePreference(obj.theme) ? obj.theme : undefined,
+      warnings,
+    };
+  }
 
   // Case 1: Wrapped { bank, data } payload (compatible with zhixu.custom.v1 full backup)
   const rawBank = (obj.bank && typeof obj.bank === 'object' ? obj.bank : null) as
@@ -824,114 +1081,21 @@ export function parseAndValidateJsonImport(jsonText: string): NormalizedImport {
     (!bankCandidate && (obj.records || obj.stars || obj.flags) ? obj : null);
 
   if (!bankCandidate && !dataCandidate) {
-    throw new Error('未识别到题库（questions）或学习记录（records/stars/flags）字段。');
+    throw new Error(
+      '未识别到题库（questions）、多课程全量备份（courses/banks）或学习记录（records/stars/flags）字段。',
+    );
   }
 
-  let normalizedBank: CourseBank | undefined;
-  if (bankCandidate) {
-    const rawQuestions = Array.isArray(bankCandidate.questions) ? bankCandidate.questions : [];
-    if (rawQuestions.length === 0) {
-      throw new Error('题库中不包含任何有效题目（questions 为空）。');
-    }
-
-    const name = String(bankCandidate.name || bankCandidate.subject || '导入课程').trim();
-    const subject = String(bankCandidate.subject || name).trim();
-    const id = String(bankCandidate.id || makeSlug(name));
-
-    const chapterNames = new Set<string>();
-    const questions: Question[] = rawQuestions.map((item, idx) => {
-      const q = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
-      const chapter = String(q.chapter || '未分章节').trim();
-      chapterNames.add(chapter);
-      const questionType = String(q.questionType || 'A1');
-      const optsResult = normalizeOptionRecord(q.options);
-      const oaResult = normalizeOptionRecord(
-        q.optionAnalysis ?? q.option_analysis,
-        optsResult.keyMapping,
-      );
-      const isObj =
-        Boolean(optsResult.map && Object.keys(optsResult.map).length > 0) ||
-        ['A1', 'A2', 'A3', 'B'].includes(questionType);
-      const answer = isObj
-        ? normalizeObjectiveAnswer(q.answer, optsResult.map, optsResult.keyMapping)
-        : q.answer !== undefined && q.answer !== null
-          ? String(q.answer)
-          : undefined;
-      return {
-        id: String(q.id || `Q${idx + 1}`),
-        questionType,
-        points: Number(q.points) || 1,
-        subject: q.subject ? String(q.subject) : subject,
-        difficulty: q.difficulty ? String(q.difficulty) : undefined,
-        stem: String(q.stem || '').trim(),
-        group: q.group ? String(q.group) : undefined,
-        caseStem: q.caseStem ? String(q.caseStem) : undefined,
-        options: optsResult.map,
-        answer,
-        optionAnalysis: oaResult.map,
-        explanation: q.explanation ? String(q.explanation) : undefined,
-        commonMistakes: q.commonMistakes ? String(q.commonMistakes) : undefined,
-        reference: q.reference ? String(q.reference) : undefined,
-        referenceUrl: q.referenceUrl ? String(q.referenceUrl) : undefined,
-        tags: Array.isArray(q.tags) ? q.tags.map(String) : undefined,
-        scoringPoints: Array.isArray(q.scoringPoints)
-          ? (q.scoringPoints as ScoringPoint[])
-          : undefined,
-        clinicalNote: q.clinicalNote ? String(q.clinicalNote) : undefined,
-        pointId: q.pointId ? String(q.pointId) : undefined,
-        chapter,
-        topic: q.topic ? String(q.topic) : undefined,
-        knowledgePoint: q.knowledgePoint ? String(q.knowledgePoint) : undefined,
-        highFrequency: Boolean(q.highFrequency),
-      };
-    });
-
-    const chapters: ChapterMeta[] = Array.isArray(bankCandidate.chapters) && bankCandidate.chapters.length > 0
-      ? (bankCandidate.chapters as ChapterMeta[])
-      : Array.from(chapterNames).map((c) => ({ name: c }));
-
-    const syllabus: SyllabusPoint[] = Array.isArray(bankCandidate.syllabus)
-      ? (bankCandidate.syllabus as SyllabusPoint[])
-      : [];
-
-    normalizedBank = {
-      id,
-      format: String(bankCandidate.format || 'zhixu.custom.v1'),
-      name,
-      version: Number(bankCandidate.version) || 1,
-      subject,
-      subtitle: bankCandidate.subtitle ? String(bankCandidate.subtitle) : undefined,
-      isBuiltin: false,
-      chapters,
-      syllabus,
-      questions,
-      exam: bankCandidate.exam as ExamConfig | undefined,
-      updatedAt: Date.now(),
-    };
-
-    if (syllabus.length === 0) {
-      warnings.push('该题库未包含独立考纲列表，考纲覆盖页将显示为空或按题目统计。');
-    }
-  }
-
-  let normalizedData: Partial<CourseUserData> | undefined;
-  if (dataCandidate) {
-    const rawUserData: CourseUserData = {
-      records:
-        dataCandidate.records && typeof dataCandidate.records === 'object'
-          ? (dataCandidate.records as CourseUserData['records'])
-          : {},
-      stars: Array.isArray(dataCandidate.stars) ? dataCandidate.stars.map(String) : [],
-      flags: Array.isArray(dataCandidate.flags) ? dataCandidate.flags.map(String) : [],
-      eliminated:
-        dataCandidate.eliminated && typeof dataCandidate.eliminated === 'object'
-          ? (dataCandidate.eliminated as Record<string, string[]>)
-          : {},
-    };
-    normalizedData = normalizedBank
-      ? normalizeCourseUserData(rawUserData, normalizedBank).data
-      : rawUserData;
-  }
+  const normalizedBank = bankCandidate
+    ? normalizeRawBankCandidate(bankCandidate, warnings)
+    : undefined;
+  const normalizedData = dataCandidate
+    ? normalizeRawDataCandidate(dataCandidate, normalizedBank)
+    : undefined;
+  const normalizedSession =
+    normalizedBank && obj.session !== undefined
+      ? normalizePracticeSession(obj.session, normalizedBank).session
+      : undefined;
 
   const kind: NormalizedImport['kind'] =
     normalizedBank && normalizedData ? 'full' : normalizedBank ? 'bank' : 'records';
@@ -940,10 +1104,13 @@ export function parseAndValidateJsonImport(jsonText: string): NormalizedImport {
     kind,
     bank: normalizedBank,
     data: normalizedData,
+    session: normalizedSession,
     warnings,
   };
 }
 
-export function buildExportJson(payload: ZhixuExportPayload): string {
+export function buildExportJson(
+  payload: ZhixuExportPayload | ZhixuWorkspaceBackupPayload,
+): string {
   return JSON.stringify(payload, null, 2);
 }

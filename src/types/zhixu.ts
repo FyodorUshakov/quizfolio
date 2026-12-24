@@ -102,6 +102,20 @@ export interface ZhixuExportPayload {
   data?: Partial<CourseUserData>;
 }
 
+export interface CourseBackupEntry {
+  bank: CourseBank;
+  data?: Partial<CourseUserData>;
+  session?: PracticeSession | null;
+}
+
+export interface ZhixuWorkspaceBackupPayload {
+  format: 'zhixu.workspace.v1';
+  version: 1;
+  exportedAt: number;
+  theme?: ThemePreference;
+  courses: CourseBackupEntry[];
+}
+
 export type ThemePreference = 'system' | 'light' | 'dark';
 
 export type WorkspaceTab =

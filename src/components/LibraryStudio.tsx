@@ -20,7 +20,13 @@ import {
   parseTextToBank,
 } from '../lib/bankParser';
 import { downloadTextFile, loadCourseData } from '../lib/storage';
-import type { CourseBank, CourseUserData, LibraryTab } from '../types/zhixu';
+import type {
+  CourseBackupEntry,
+  CourseBank,
+  CourseUserData,
+  LibraryTab,
+  ThemePreference,
+} from '../types/zhixu';
 import { ConfirmDialog } from './ConfirmDialog';
 
 interface LibraryStudioProps {
@@ -29,6 +35,9 @@ interface LibraryStudioProps {
   onChangeTab: (tab: LibraryTab) => void;
   onBackToLobby: () => void;
   onImportBank: (bank: CourseBank, data?: Partial<CourseUserData>) => void;
+  onImportWorkspace: (entries: CourseBackupEntry[], importedTheme?: ThemePreference) => void;
+  onImportFiles: (files: FileList) => Promise<void> | void;
+  onExportAll: () => void;
   onDeleteBank: (bankId: string) => void;
   onOpenCourse: (bankId: string) => void;
   onNotify: (msg: string) => void;
@@ -40,11 +49,15 @@ export function LibraryStudio({
   onChangeTab,
   onBackToLobby,
   onImportBank,
+  onImportWorkspace,
+  onImportFiles,
+  onExportAll,
   onDeleteBank,
   onOpenCourse,
   onNotify,
 }: LibraryStudioProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const manageImportRef = useRef<HTMLInputElement | null>(null);
   const [importJsonText, setImportJsonText] = useState('');
   const [importError, setImportError] = useState('');
 
@@ -64,6 +77,10 @@ export function LibraryStudio({
   const [deleteTarget, setDeleteTarget] = useState<CourseBank | null>(null);
 
   const detectedBlocks = useMemo(() => countTextBlocks(rawText), [rawText]);
+  const totalQuestionsCount = useMemo(
+    () => banks.reduce((sum, b) => sum + b.questions.length, 0),
+    [banks],
+  );
 
   const handleCopyPrompt = async () => {
     try {
@@ -79,9 +96,15 @@ export function LibraryStudio({
     onNotify('已下载文本模板：题册题库模板.txt');
   };
 
-  const handleFileChange = async (file: File | undefined) => {
-    if (!file) return;
-    const text = await file.text();
+  const handleFileChange = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    if (files.length > 1) {
+      setImportError('');
+      await onImportFiles(files);
+      onChangeTab('manage');
+      return;
+    }
+    const text = await files[0].text();
     setImportJsonText(text);
     setImportError('');
   };
@@ -90,6 +113,12 @@ export function LibraryStudio({
     setImportError('');
     try {
       const normalized = parseAndValidateJsonImport(importJsonText);
+      if (normalized.kind === 'workspace' && normalized.courses) {
+        onImportWorkspace(normalized.courses, normalized.theme);
+        setImportJsonText('');
+        onChangeTab('manage');
+        return;
+      }
       if (!normalized.bank) {
         setImportError('此文件仅包含学习记录。若要恢复学习记录，请进入对应课程的「设置与数据」导入。');
         return;
@@ -194,6 +223,47 @@ export function LibraryStudio({
 
       {activeTab === 'manage' ? (
         <section className="stack-sm">
+          <div className="surface-card between wrap" style={{ background: 'var(--bg-subtle)' }}>
+            <div className="stack-xs" style={{ gap: 2 }}>
+              <strong style={{ fontSize: 15 }}>全部课程一键备份与恢复</strong>
+              <span className="subtle-text">
+                当前共 {banks.length} 门课程 · {totalQuestionsCount} 题（导出包含全部题库、学习记录与进度）
+              </span>
+            </div>
+            <div className="row wrap" style={{ gap: 8 }}>
+              <input
+                ref={manageImportRef}
+                type="file"
+                accept=".json,application/json"
+                multiple
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  if (e.target.files && e.target.files.length > 0) {
+                    void onImportFiles(e.target.files);
+                  }
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-tonal"
+                onClick={() => manageImportRef.current?.click()}
+              >
+                <Upload size={14} />
+                <span>一键导入（全量/多选）</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={banks.length === 0}
+                onClick={onExportAll}
+              >
+                <Download size={14} />
+                <span>一键导出全部</span>
+              </button>
+            </div>
+          </div>
+
           {banks.map((b) => (
             <div key={b.id} className="surface-card between wrap">
               <div className="stack-xs" style={{ gap: 3 }}>
@@ -247,17 +317,21 @@ export function LibraryStudio({
         <section className="surface-card stack-md">
           <div className="between wrap">
             <div>
-              <h2 style={{ fontSize: 16, fontWeight: 700 }}>导入原站或自定义 JSON 题库</h2>
+              <h2 style={{ fontSize: 16, fontWeight: 700 }}>导入单科 JSON 或多科全量备份</h2>
               <p className="subtle-text">
-                支持 `zhixu.custom.v1` 题库文件，以及原站「导出考纲与题库」「导出完整备份」生成的 JSON。
+                支持单科 `zhixu.custom.v1`、全量备份 `zhixu.workspace.v1`，以及同时多选多个 JSON 文件一键批量导入。
               </p>
             </div>
             <input
               ref={fileInputRef}
               type="file"
               accept=".json,application/json"
+              multiple
               style={{ display: 'none' }}
-              onChange={(e) => void handleFileChange(e.target.files?.[0])}
+              onChange={(e) => {
+                void handleFileChange(e.target.files);
+                e.target.value = '';
+              }}
             />
             <button
               type="button"
@@ -265,7 +339,7 @@ export function LibraryStudio({
               onClick={() => fileInputRef.current?.click()}
             >
               <Upload size={15} />
-              <span>选择 JSON 文件</span>
+              <span>选择 JSON 文件（支持多选）</span>
             </button>
           </div>
 
