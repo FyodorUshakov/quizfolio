@@ -20,3 +20,7 @@ pnpm dev            # Web 开发预览
 pnpm build          # 构建 Web + PWA（输出至 dist/）
 pnpm tauri build    # 打包桌面客户端
 ```
+
+## 开源协议
+
+本项目基于 [MIT License](./LICENSE) 开源。
