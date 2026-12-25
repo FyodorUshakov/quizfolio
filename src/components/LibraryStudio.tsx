@@ -12,6 +12,7 @@ import {
 import { useMemo, useRef, useState } from 'react';
 import { COPY } from '../config/copy';
 import {
+  AI_JSON_PROMPT_TEMPLATE,
   AI_PROMPT_TEMPLATE,
   SAMPLE_TEXT_TEMPLATE,
   buildExportJson,
@@ -60,6 +61,7 @@ export function LibraryStudio({
   const manageImportRef = useRef<HTMLInputElement | null>(null);
   const [importJsonText, setImportJsonText] = useState('');
   const [importError, setImportError] = useState('');
+  const [aiPromptMode, setAiPromptMode] = useState<'json' | 'text'>('json');
 
   // Make bank form state
   const [bankName, setBankName] = useState('');
@@ -82,10 +84,11 @@ export function LibraryStudio({
     [banks],
   );
 
-  const handleCopyPrompt = async () => {
+  const handleCopyPrompt = async (mode: 'json' | 'text') => {
+    const content = mode === 'json' ? AI_JSON_PROMPT_TEMPLATE : AI_PROMPT_TEMPLATE;
     try {
-      await navigator.clipboard.writeText(AI_PROMPT_TEMPLATE);
-      onNotify('已复制 AI 制题提示词');
+      await navigator.clipboard.writeText(content);
+      onNotify(mode === 'json' ? '已复制 AI 生成 JSON 提示词' : '已复制 AI 纯文本制题提示词');
     } catch {
       onNotify('复制失败，请手动选中复制');
     }
@@ -357,7 +360,15 @@ export function LibraryStudio({
             </div>
           ) : null}
 
-          <div className="row" style={{ justifyContent: 'flex-end' }}>
+          <div className="between wrap">
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => void handleCopyPrompt('json')}
+            >
+              <Sparkles size={14} />
+              <span>复制 AI 生成 JSON 提示词</span>
+            </button>
             <button
               type="button"
               className="btn btn-primary"
@@ -465,9 +476,13 @@ export function LibraryStudio({
                 >
                   填入格式示例
                 </button>
-                <button type="button" className="btn btn-ghost" onClick={handleCopyPrompt}>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => void handleCopyPrompt('text')}
+                >
                   <Copy size={14} />
-                  <span>复制 AI 制题提示词</span>
+                  <span>复制 AI 文本提示词</span>
                 </button>
               </div>
               <button type="button" className="btn btn-primary" onClick={handleGeneratePreview}>
@@ -578,18 +593,46 @@ export function LibraryStudio({
 
       {activeTab === 'ai' ? (
         <section className="surface-card stack-md">
-          <div className="between wrap">
+          <div className="between wrap" style={{ gap: 12 }}>
             <div>
               <h2 style={{ fontSize: 16, fontWeight: 700 }}>AI 制题提示词模板</h2>
               <p className="subtle-text">
-                复制下方提示词发给任意大模型，再将输出结果粘贴到「制作题库」即可一键生成题库。
+                {aiPromptMode === 'json'
+                  ? '推荐使用 JSON 模式：支持完整考纲、章节权重、模拟考试与 A–E 逐项解析，AI 输出可直接粘贴到「导入题库」或保存为 .json 导入。'
+                  : '纯文本模式更简洁：复制发给任意大模型，输出结果粘贴到「制作题库」即可一键解析生成题库。'}
               </p>
             </div>
-            <button type="button" className="btn btn-primary" onClick={handleCopyPrompt}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => void handleCopyPrompt(aiPromptMode)}
+            >
               <Copy size={15} />
-              <span>复制提示词</span>
+              <span>{aiPromptMode === 'json' ? '复制 JSON 提示词' : '复制文本提示词'}</span>
             </button>
           </div>
+
+          <div className="pill-tabs" role="tablist" aria-label="AI 提示词格式">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={aiPromptMode === 'json'}
+              className={`pill-tab ${aiPromptMode === 'json' ? 'active' : ''}`}
+              onClick={() => setAiPromptMode('json')}
+            >
+              <span>JSON 完整格式（推荐）</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={aiPromptMode === 'text'}
+              className={`pill-tab ${aiPromptMode === 'text' ? 'active' : ''}`}
+              onClick={() => setAiPromptMode('text')}
+            >
+              <span>纯文本快捷格式</span>
+            </button>
+          </div>
+
           <pre
             style={{
               margin: 0,
@@ -600,9 +643,11 @@ export function LibraryStudio({
               fontFamily: 'var(--font-mono)',
               fontSize: 13,
               lineHeight: 1.7,
+              maxHeight: 540,
+              overflowY: 'auto',
             }}
           >
-            {AI_PROMPT_TEMPLATE}
+            {aiPromptMode === 'json' ? AI_JSON_PROMPT_TEMPLATE : AI_PROMPT_TEMPLATE}
           </pre>
         </section>
       ) : null}

@@ -136,6 +136,7 @@ export type LibraryTab = 'manage' | 'import' | 'make' | 'ai';
 
 export interface PracticeSession {
   id: string;
+  modeKey?: string;
   modeLabel: string;
   isExam: boolean;
   questionIds: string[];
@@ -144,7 +145,9 @@ export interface PracticeSession {
   checkedScoringPoints: Record<string, number[]>;
   submittedIds: Record<string, boolean>;
   examSubmitted?: boolean;
+  completed?: boolean;
   startedAt: number;
+  updatedAt?: number;
   durationMinutes?: number;
 }
 

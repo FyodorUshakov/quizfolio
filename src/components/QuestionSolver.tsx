@@ -99,7 +99,8 @@ interface QuestionSolverProps {
   onToggleStar: (questionId: string) => void;
   onToggleFlag: (questionId: string) => void;
   onToggleEliminate: (questionId: string, optionLetter: string) => void;
-  onExit: () => void;
+  onExit: (completed?: boolean) => void;
+  onRestartFromFirst?: () => void;
   onStartMistakeRetry: (questionIds: string[]) => void;
   onNotify: (msg: string) => void;
 }
@@ -114,6 +115,7 @@ export function QuestionSolver({
   onToggleFlag,
   onToggleEliminate,
   onExit,
+  onRestartFromFirst,
   onStartMistakeRetry,
   onNotify,
 }: QuestionSolverProps) {
@@ -121,6 +123,13 @@ export function QuestionSolver({
   const [showSummary, setShowSummary] = useState(false);
   const [confirmExamOpen, setConfirmExamOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Always reset transient UI states when switching to a new practice/retry session
+  useEffect(() => {
+    setShowSummary(false);
+    setSheetOpen(false);
+    setConfirmExamOpen(false);
+  }, [session.id]);
 
   const questionMap = useMemo(
     () => new Map(bank.questions.map((q) => [q.id, q])),
@@ -383,7 +392,7 @@ export function QuestionSolver({
       <div className="solver-wrap">
         <div className="surface-card stack-sm">
           <p>当前练习组没有可用题目。</p>
-          <button type="button" className="btn btn-primary" onClick={onExit}>
+          <button type="button" className="btn btn-primary" onClick={() => onExit(false)}>
             返回
           </button>
         </div>
@@ -434,7 +443,7 @@ export function QuestionSolver({
           </p>
 
           <div className="row wrap" style={{ justifyContent: 'center', marginTop: 8 }}>
-            <button type="button" className="btn btn-white" onClick={onExit}>
+            <button type="button" className="btn btn-white" onClick={() => onExit(true)}>
               {COPY.solver.summaryBackHome}
             </button>
             <button
@@ -448,7 +457,10 @@ export function QuestionSolver({
               <button
                 type="button"
                 className="btn btn-white-quiet"
-                onClick={() => onStartMistakeRetry(wrongIds)}
+                onClick={() => {
+                  setShowSummary(false);
+                  onStartMistakeRetry(wrongIds);
+                }}
               >
                 <RotateCcw size={15} />
                 <span>{COPY.solver.summaryReviewMistakes}</span>
@@ -504,7 +516,7 @@ export function QuestionSolver({
 
       <div className="solver-wrap">
       <header className="solver-topbar">
-        <button type="button" className="btn btn-ghost" onClick={onExit} style={{ paddingLeft: 6 }}>
+        <button type="button" className="btn btn-ghost" onClick={() => onExit(false)} style={{ paddingLeft: 6 }}>
           <ArrowLeft size={17} />
           <span>{isExamActive ? COPY.solver.pauseExamBtn : COPY.solver.homeBtn}</span>
         </button>
@@ -542,9 +554,27 @@ export function QuestionSolver({
 
       {sheetOpen ? (
         <section className="surface-card stack-sm" aria-label={COPY.solver.answerSheetTitle}>
-          <div className="between">
-            <strong style={{ fontSize: 14.5 }}>{COPY.solver.answerSheetTitle}</strong>
-            <span className="subtle-text">{COPY.solver.answerSheetHint}</span>
+          <div className="between wrap" style={{ gap: 8 }}>
+            <div className="row wrap" style={{ gap: 8 }}>
+              <strong style={{ fontSize: 14.5 }}>{COPY.solver.answerSheetTitle}</strong>
+              <span className="subtle-text">{COPY.solver.answerSheetHint}</span>
+            </div>
+            {!session.isExam &&
+            onRestartFromFirst &&
+            (session.currentIndex > 0 || Object.keys(session.submittedIds).length > 0) ? (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ minHeight: 30, padding: '0 10px', fontSize: 12.5 }}
+                onClick={() => {
+                  setSheetOpen(false);
+                  onRestartFromFirst();
+                }}
+              >
+                <RotateCcw size={13} />
+                <span>从第 1 题重做</span>
+              </button>
+            ) : null}
           </div>
           <div className="sheet-grid">
             {questions.map((q, idx) => {

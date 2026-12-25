@@ -13,13 +13,15 @@ import {
 } from 'lucide-react';
 import { COPY } from '../config/copy';
 import type { CourseMetrics } from '../lib/spacedRepetition';
-import type { CourseBank, CourseUserData, WorkspaceTab } from '../types/zhixu';
+import type { CourseBank, CourseUserData, PracticeSession, WorkspaceTab } from '../types/zhixu';
 
 interface StudyHomeProps {
   bank: CourseBank;
   data: CourseUserData;
   metrics: CourseMetrics;
-  hasActiveDraft: boolean;
+  activeDraft: PracticeSession | null;
+  resumePosition: number;
+  nextSequentialIndex: number;
   onStartQuickPractice: () => void;
   onResumeDraft: () => void;
   onNavigateTab: (tab: WorkspaceTab) => void;
@@ -29,7 +31,9 @@ export function StudyHome({
   bank,
   data,
   metrics,
-  hasActiveDraft,
+  activeDraft,
+  resumePosition,
+  nextSequentialIndex,
   onStartQuickPractice,
   onResumeDraft,
   onNavigateTab,
@@ -103,6 +107,11 @@ export function StudyHome({
         ? `错题本还有 ${metrics.mistakeIds.length} 题未订正`
         : '暂无待复习项目，可按章节继续练习';
 
+  const quickStartLabel =
+    nextSequentialIndex > 0 && nextSequentialIndex < bank.questions.length
+      ? `继续顺序练习（${nextSequentialIndex + 1}/${bank.questions.length}）`
+      : COPY.studyHome.startPractice;
+
   return (
     <div className="stack-lg">
       {/* Authentic flutter.dev #042b59 Get Started Banner with geometric facets */}
@@ -115,6 +124,9 @@ export function StudyHome({
             <h1 style={{ fontSize: 30, fontWeight: 600 }}>{bank.name}</h1>
             <p className="flutter-banner-sub">
               已完成 {metrics.attemptedCount} / {metrics.totalQuestions} 题（{metrics.completionRate}%）
+              {activeDraft
+                ? ` · 上次停在「${activeDraft.modeLabel}」第 ${resumePosition}/${activeDraft.questionIds.length} 题`
+                : ''}
             </p>
           </div>
         </div>
@@ -124,32 +136,48 @@ export function StudyHome({
         </div>
 
         <div className="row wrap" style={{ gap: 10 }}>
-          <button type="button" className="btn btn-white" onClick={onStartQuickPractice}>
-            <Play size={15} />
-            <span>{COPY.studyHome.startPractice}</span>
-          </button>
-          {hasActiveDraft ? (
-            <button type="button" className="btn btn-white-quiet" onClick={onResumeDraft}>
-              <span>继续上次练习</span>
-              <ArrowRight size={15} />
-            </button>
+          {activeDraft ? (
+            <>
+              <button type="button" className="btn btn-white" onClick={onResumeDraft}>
+                <Play size={15} />
+                <span>
+                  {activeDraft.isExam
+                    ? `继续模拟考试（${resumePosition}/${activeDraft.questionIds.length}）`
+                    : `继续上次练习（${resumePosition}/${activeDraft.questionIds.length}）`}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-white-quiet"
+                onClick={onStartQuickPractice}
+              >
+                <span>{quickStartLabel}</span>
+                <ArrowRight size={15} />
+              </button>
+            </>
           ) : (
-            <button
-              type="button"
-              className="btn btn-white-quiet"
-              onClick={() =>
-                onNavigateTab(
-                  metrics.dueIds.length > 0
-                    ? 'review'
-                    : metrics.mistakeIds.length > 0
-                      ? 'mistakes'
-                      : 'chapter',
-                )
-              }
-            >
-              <span>{nextHint}</span>
-              <ArrowRight size={15} />
-            </button>
+            <>
+              <button type="button" className="btn btn-white" onClick={onStartQuickPractice}>
+                <Play size={15} />
+                <span>{quickStartLabel}</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-white-quiet"
+                onClick={() =>
+                  onNavigateTab(
+                    metrics.dueIds.length > 0
+                      ? 'review'
+                      : metrics.mistakeIds.length > 0
+                        ? 'mistakes'
+                        : 'chapter',
+                  )
+                }
+              >
+                <span>{nextHint}</span>
+                <ArrowRight size={15} />
+              </button>
+            </>
           )}
         </div>
       </section>

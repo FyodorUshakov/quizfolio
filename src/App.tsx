@@ -17,15 +17,23 @@ import {
 } from './lib/spacedRepetition';
 import {
   buildWorkspaceBackupPayload,
+  clearCourseModeSessions,
   deleteBank,
   downloadTextFile,
+  getResumeQuestionIndex,
+  hasMeaningfulSessionProgress,
+  hasUnsavedSessionDraft,
   importCoursesBatch,
+  isSameQuestionList,
+  isSessionFinished,
   loadAllBanks,
   loadCourseData,
+  loadCourseModeSession,
   loadCourseSession,
   mergeCourseUserData,
   restoreDemoBank,
   saveCourseData,
+  saveCourseModeSession,
   saveCourseSession,
   upsertBank,
 } from './lib/storage';
@@ -55,9 +63,11 @@ type AppRoute =
 
 interface PendingPractice {
   label: string;
+  modeKey?: string;
   questionIds: string[];
   isExam: boolean;
   durationMinutes?: number;
+  autoSeekUnattempted?: boolean;
 }
 
 export function App() {
@@ -152,53 +162,143 @@ export function App() {
   );
 
   const persistSession = useCallback((courseId: string, session: PracticeSession | null) => {
-    setActiveSession(session);
-    saveCourseSession(courseId, session);
+    const stamped = session ? { ...session, updatedAt: Date.now() } : null;
+    setActiveSession(stamped);
+    saveCourseSession(courseId, stamped);
+    if (stamped?.modeKey && !stamped.isExam) {
+      if (isSessionFinished(stamped)) {
+        saveCourseModeSession(courseId, stamped.modeKey, null);
+      } else if (hasMeaningfulSessionProgress(stamped)) {
+        saveCourseModeSession(courseId, stamped.modeKey, stamped);
+      }
+    }
   }, []);
 
+  const resumeSession = useCallback(
+    (courseId: string, session: PracticeSession, showToast = false) => {
+      const resumeIdx = getResumeQuestionIndex(session);
+      const next: PracticeSession = {
+        ...session,
+        currentIndex: resumeIdx,
+        updatedAt: Date.now(),
+      };
+      persistSession(courseId, next);
+      setRoute((prev) => (prev.view === 'course' ? { ...prev, solving: true } : prev));
+      if (showToast) {
+        notify(`已接续「${next.modeLabel}」第 ${resumeIdx + 1} / ${next.questionIds.length} 题`);
+      }
+    },
+    [notify, persistSession],
+  );
+
   const launchPracticeImmediate = useCallback(
-    (courseId: string, req: PendingPractice) => {
+    (courseId: string, req: PendingPractice, options?: { forceFresh?: boolean }) => {
       if (req.questionIds.length === 0) {
         notify('当前范围暂无题目');
         return;
       }
+
+      if (!options?.forceFresh && !req.isExam && req.modeKey) {
+        if (
+          activeSession &&
+          !isSessionFinished(activeSession) &&
+          activeSession.modeKey === req.modeKey &&
+          isSameQuestionList(activeSession.questionIds, req.questionIds)
+        ) {
+          resumeSession(courseId, activeSession, true);
+          return;
+        }
+        const savedModeSession = loadCourseModeSession(courseId, req.modeKey, activeBank ?? undefined);
+        if (
+          savedModeSession &&
+          !isSessionFinished(savedModeSession) &&
+          isSameQuestionList(savedModeSession.questionIds, req.questionIds)
+        ) {
+          resumeSession(courseId, savedModeSession, true);
+          return;
+        }
+      }
+
+      let startIndex = 0;
+      if (!options?.forceFresh && req.autoSeekUnattempted && !req.isExam) {
+        const firstUnattempted = req.questionIds.findIndex(
+          (id) => !(courseData.records[id]?.attempts > 0),
+        );
+        if (firstUnattempted > 0) {
+          startIndex = firstUnattempted;
+        }
+      }
+
       const nextSession: PracticeSession = {
-        id: `sess-${Date.now()}`,
+        id: `sess-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        modeKey: req.modeKey,
         modeLabel: req.label,
         isExam: req.isExam,
         questionIds: req.questionIds,
-        currentIndex: 0,
+        currentIndex: startIndex,
         answers: {},
         checkedScoringPoints: {},
         submittedIds: {},
         examSubmitted: false,
+        completed: false,
         startedAt: Date.now(),
+        updatedAt: Date.now(),
         durationMinutes: req.durationMinutes,
       };
       persistSession(courseId, nextSession);
       setRoute((prev) =>
         prev.view === 'course' ? { ...prev, solving: true } : prev,
       );
+      if (startIndex > 0) {
+        notify(`已自动接续至第 ${startIndex + 1} 题（跳过已练 ${startIndex} 题）`);
+      }
     },
-    [notify, persistSession],
+    [activeBank, activeSession, courseData.records, notify, persistSession, resumeSession],
   );
 
   const requestStartPractice = useCallback(
     (req: PendingPractice) => {
       if (route.view !== 'course') return;
-      const hasUnsubmittedDraft =
-        activeSession &&
-        !activeSession.examSubmitted &&
-        Object.keys(activeSession.answers).length > 0 &&
-        Object.keys(activeSession.submittedIds).length < activeSession.questionIds.length;
 
-      if (hasUnsubmittedDraft) {
+      // Directly resume if user clicked the exact same unfinished session
+      if (
+        !req.isExam &&
+        req.modeKey &&
+        activeSession &&
+        !isSessionFinished(activeSession) &&
+        activeSession.modeKey === req.modeKey &&
+        isSameQuestionList(activeSession.questionIds, req.questionIds)
+      ) {
+        resumeSession(route.courseId, activeSession, true);
+        return;
+      }
+
+      // Only warn when an active timed exam or genuinely unsubmitted answer would be discarded
+      if (hasUnsavedSessionDraft(activeSession)) {
         setPendingPractice(req);
       } else {
         launchPracticeImmediate(route.courseId, req);
       }
     },
-    [activeSession, launchPracticeImmediate, route],
+    [activeSession, launchPracticeImmediate, resumeSession, route],
+  );
+
+  const handleExitSolver = useCallback(
+    (completed = false) => {
+      if (route.view === 'course' && activeSession) {
+        const finished = completed || isSessionFinished(activeSession);
+        if (finished) {
+          if (activeSession.modeKey) {
+            saveCourseModeSession(route.courseId, activeSession.modeKey, null);
+          }
+          persistSession(route.courseId, null);
+        } else if (!hasMeaningfulSessionProgress(activeSession)) {
+          persistSession(route.courseId, null);
+        }
+      }
+      setRoute((prev) => (prev.view === 'course' ? { ...prev, solving: false } : prev));
+    },
+    [activeSession, persistSession, route],
   );
 
   const handleImportBank = (bank: CourseBank, data?: Partial<CourseUserData>) => {
@@ -435,6 +535,7 @@ export function App() {
       {route.view === 'course' && activeBank && metrics ? (
         route.solving && activeSession ? (
           <QuestionSolver
+            key={activeSession.id}
             bank={activeBank}
             data={courseData}
             session={activeSession}
@@ -443,13 +544,31 @@ export function App() {
             onToggleStar={handleToggleStar}
             onToggleFlag={handleToggleFlag}
             onToggleEliminate={handleToggleEliminate}
-            onExit={() => setRoute({ ...route, solving: false })}
+            onExit={handleExitSolver}
+            onRestartFromFirst={() =>
+              launchPracticeImmediate(
+                activeBank.id,
+                {
+                  label: activeSession.modeLabel,
+                  modeKey: activeSession.modeKey,
+                  questionIds: activeSession.questionIds,
+                  isExam: false,
+                  autoSeekUnattempted: false,
+                },
+                { forceFresh: true },
+              )
+            }
             onStartMistakeRetry={(ids) =>
-              launchPracticeImmediate(activeBank.id, {
-                label: '错题重做',
-                questionIds: ids,
-                isExam: false,
-              })
+              launchPracticeImmediate(
+                activeBank.id,
+                {
+                  label: '错题重做',
+                  questionIds: ids,
+                  isExam: false,
+                  autoSeekUnattempted: false,
+                },
+                { forceFresh: true },
+              )
             }
             onNotify={notify}
           />
@@ -465,21 +584,42 @@ export function App() {
             onToggleTheme={handleToggleQuickTheme}
           >
             {route.tab === 'home' ? (
-              <StudyHome
-                bank={activeBank}
-                data={courseData}
-                metrics={metrics}
-                hasActiveDraft={Boolean(activeSession && !activeSession.examSubmitted)}
-                onStartQuickPractice={() =>
-                  requestStartPractice({
-                    label: '顺序练习',
-                    questionIds: activeBank.questions.map((q) => q.id),
-                    isExam: false,
-                  })
-                }
-                onResumeDraft={() => setRoute({ ...route, solving: true })}
-                onNavigateTab={(tab) => setRoute({ ...route, tab })}
-              />
+              (() => {
+                const resumableDraft = hasMeaningfulSessionProgress(activeSession)
+                  ? activeSession
+                  : null;
+                const resumePosition = resumableDraft
+                  ? getResumeQuestionIndex(resumableDraft) + 1
+                  : 0;
+                const nextSequentialIndex = activeBank.questions.findIndex(
+                  (q) => !(courseData.records[q.id]?.attempts > 0),
+                );
+                return (
+                  <StudyHome
+                    bank={activeBank}
+                    data={courseData}
+                    metrics={metrics}
+                    activeDraft={resumableDraft}
+                    resumePosition={resumePosition}
+                    nextSequentialIndex={nextSequentialIndex}
+                    onStartQuickPractice={() =>
+                      requestStartPractice({
+                        label: '顺序练习',
+                        modeKey: 'seq',
+                        questionIds: activeBank.questions.map((q) => q.id),
+                        isExam: false,
+                        autoSeekUnattempted: true,
+                      })
+                    }
+                    onResumeDraft={() => {
+                      if (resumableDraft) {
+                        resumeSession(activeBank.id, resumableDraft);
+                      }
+                    }}
+                    onNavigateTab={(tab) => setRoute({ ...route, tab })}
+                  />
+                );
+              })()
             ) : null}
 
             {route.tab === 'review' ? (
@@ -488,7 +628,12 @@ export function App() {
                 data={courseData}
                 metrics={metrics}
                 onStartPractice={(label, questionIds) =>
-                  requestStartPractice({ label, questionIds, isExam: false })
+                  requestStartPractice({
+                    label,
+                    questionIds,
+                    isExam: false,
+                    autoSeekUnattempted: false,
+                  })
                 }
               />
             ) : null}
@@ -499,7 +644,13 @@ export function App() {
                 data={courseData}
                 metrics={metrics}
                 onStartPractice={(label, questionIds) =>
-                  requestStartPractice({ label, questionIds, isExam: false })
+                  requestStartPractice({
+                    label,
+                    modeKey: `syllabus:${label}`,
+                    questionIds,
+                    isExam: false,
+                    autoSeekUnattempted: true,
+                  })
                 }
               />
             ) : null}
@@ -516,7 +667,13 @@ export function App() {
                 data={courseData}
                 metrics={metrics}
                 onStartPractice={(label, questionIds) =>
-                  requestStartPractice({ label, questionIds, isExam: false })
+                  requestStartPractice({
+                    label,
+                    modeKey: route.tab === 'mistakes' ? undefined : `${route.tab}:${label}`,
+                    questionIds,
+                    isExam: false,
+                    autoSeekUnattempted: route.tab !== 'mistakes',
+                  })
                 }
               />
             ) : null}
@@ -525,7 +682,12 @@ export function App() {
               <RandomSetupView
                 bank={activeBank}
                 onStartRandom={(label, questionIds) =>
-                  requestStartPractice({ label, questionIds, isExam: false })
+                  requestStartPractice({
+                    label,
+                    questionIds,
+                    isExam: false,
+                    autoSeekUnattempted: false,
+                  })
                 }
               />
             ) : null}
@@ -537,12 +699,18 @@ export function App() {
                 onStartExam={(questionIds, minutes) =>
                   requestStartPractice({
                     label: '模拟考试',
+                    modeKey: 'exam',
                     questionIds,
                     isExam: true,
                     durationMinutes: minutes,
+                    autoSeekUnattempted: false,
                   })
                 }
-                onResumeExam={() => setRoute({ ...route, solving: true })}
+                onResumeExam={() => {
+                  if (activeSession) {
+                    resumeSession(activeBank.id, activeSession);
+                  }
+                }}
               />
             ) : null}
 
@@ -572,6 +740,7 @@ export function App() {
                   const empty = createEmptyUserData();
                   setCourseData(empty);
                   saveCourseData(activeBank.id, empty);
+                  clearCourseModeSessions(activeBank.id);
                   persistSession(activeBank.id, null);
                 }}
                 onRestoreDemo={() => {
@@ -586,8 +755,12 @@ export function App() {
 
       <ConfirmDialog
         open={Boolean(pendingPractice)}
-        title={COPY.exam.confirmReplaceTitle}
-        description={COPY.exam.confirmReplaceDesc}
+        title={activeSession?.isExam ? '替换当前模拟考试？' : COPY.exam.confirmReplaceTitle}
+        description={
+          activeSession?.isExam
+            ? '当前模拟考试尚未交卷，替换后将丢弃本场考试的未交卷作答与计时。'
+            : COPY.exam.confirmReplaceDesc
+        }
         confirmLabel="替换并开始"
         cancelLabel="保留当前进度"
         onConfirm={() => {

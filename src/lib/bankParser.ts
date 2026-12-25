@@ -535,7 +535,143 @@ E. 头颅 MRA
 - 中枢性面瘫仅累及对侧下部面肌，皱额与闭眼保留（2.5分）
 - 周围性面瘫累及同侧上、下部全部面肌，不能皱额与闭眼（2.5分）`;
 
-export const AI_PROMPT_TEMPLATE = `请将我提供的学习资料整理为「题册」标准文本格式，方便直接粘贴导入。严格遵循以下规则：
+export const AI_JSON_PROMPT_TEMPLATE = `请将我提供的学习资料整理为「题册（QuizFolio）」标准 JSON 题库格式（zhixu.custom.v1），以便直接粘贴到「导入题库」或保存为 .json 文件导入。请严格遵守以下规则：
+
+【一、JSON 语法硬性要求】
+1. 仅输出一个合法的纯 JSON 对象，不要输出任何开场白、总结说明或 Markdown 代码块围栏（不要写 \`\`\`json）。
+2. 所有键名与字符串值必须使用英文双引号，不得包含注释（//）或尾随逗号；正文若含双引号请转义为 \\" 或改用中文引号「」。
+
+【二、顶层结构与字段规范】
+- format：固定填 "zhixu.custom.v1"
+- id：全小写英文/数字短横线标识（如 "neurology-final"）
+- name：题库名称；subject：学科名称；version：填 1；subtitle：简短副标题（可选）
+- chapters：章节数组，每项为 { "name": "章节名", "weight": 占比整数(可选) }
+- syllabus：考纲考点数组，每项包含 id（如 "SYL-01"）、chapter、topic、knowledgePoint、importance（"核心"|"重要"|"一般"）、level（"掌握"|"熟悉"|"了解"）、frequency（"高频"|"中频"|"低频"）、syllabusReference（可选）
+- exam：模拟考试配置（可选），含 minutes（考试时长分钟）与 slots（[{ "type": "A1", "count": 20, "points": 1 }]）
+- questions：题目数组，每道题必须包含 id（唯一，如 "Q001"）、questionType、points（数字分值）、chapter（必须与 chapters[].name 一致）、stem（题干）
+
+【三、客观题（A1 / A2 / A3 / B）严格要求】
+1. options 必须是以大写字母 "A"、"B"、"C"、"D"、"E" 为键的 JSON 对象（Record<string, string>），严禁使用数组 ["..."] 或数字键 {"0": "..."}！选项内容不要重复带 "A." 前缀。
+2. optionAnalysis（逐项解析）同样必须是以大写字母 "A"~"E" 为键的 JSON 对象，与 options 的键一一对应，严禁使用数组！
+3. answer 必须是大写选项字母（如 "C"），与 options 的键严格一致。
+4. A3 / B 共用病例题请为同组题目填写相同的 group（如 "CASE-01"）和 caseStem（共用病例内容）。
+5. 建议填写 explanation（总解析）、commonMistakes（易错提醒）、knowledgePoint、pointId（对应 syllabus[].id）与 highFrequency（核心高频题填 true）。
+
+【四、主观题（简答题 / 案例分析题 / 论述题）要求】
+1. 不要填写 options 和 optionAnalysis 字段。
+2. answer 填写完整参考答案文本。
+3. scoringPoints 填写得分点数组，每项为 { "text": "得分要点", "score": 分值数字 }，各得分点分值之和应等于 points。
+
+【五、标准输出示例（严格按此结构生成）】
+{
+  "format": "zhixu.custom.v1",
+  "id": "neurology-custom",
+  "name": "神经病学复习题库",
+  "version": 1,
+  "subject": "神经病学",
+  "subtitle": "期末高频考点",
+  "chapters": [
+    { "name": "神经病学总论", "weight": 40 },
+    { "name": "脑血管疾病", "weight": 60 }
+  ],
+  "syllabus": [
+    {
+      "id": "SYL-01",
+      "chapter": "神经病学总论",
+      "topic": "诊断程序",
+      "knowledgePoint": "神经系统疾病定向、定位与定性诊断步骤",
+      "importance": "核心",
+      "level": "掌握",
+      "frequency": "高频",
+      "syllabusReference": "第 1 章"
+    },
+    {
+      "id": "SYL-02",
+      "chapter": "脑血管疾病",
+      "topic": "蛛网膜下腔出血",
+      "knowledgePoint": "蛛网膜下腔出血急诊首选检查",
+      "importance": "核心",
+      "level": "掌握",
+      "frequency": "高频",
+      "syllabusReference": "第 8 章"
+    }
+  ],
+  "exam": {
+    "minutes": 60,
+    "slots": [
+      { "type": "A1", "count": 1, "points": 1 },
+      { "type": "A3", "count": 1, "points": 1 },
+      { "type": "简答题", "count": 1, "points": 5 }
+    ]
+  },
+  "questions": [
+    {
+      "id": "Q001",
+      "questionType": "A1",
+      "points": 1,
+      "chapter": "神经病学总论",
+      "topic": "诊断程序",
+      "knowledgePoint": "神经系统疾病定向、定位与定性诊断步骤",
+      "pointId": "SYL-01",
+      "highFrequency": true,
+      "stem": "已经定向为神经系统疾病，按临床诊断程序下一步是什么？",
+      "options": {
+        "A": "病因诊断",
+        "B": "定性诊断",
+        "C": "定位诊断",
+        "D": "定向诊断",
+        "E": "功能评定"
+      },
+      "answer": "C",
+      "explanation": "神经系统疾病诊断遵循「定向 -> 定位 -> 定性」程序，定向后下一步应先根据症状体征确定受损解剖部位（定位诊断）。",
+      "optionAnalysis": {
+        "A": "病因诊断属于定性诊断的一部分，在定位之后进行。",
+        "B": "定性诊断在定位明确后结合病程与辅检确定病变性质。",
+        "C": "正确，先由体征分布确定受损解剖结构。",
+        "D": "题干已完成定向诊断。",
+        "E": "功能评定用于康复与预后评估，非诊断下一步。"
+      },
+      "commonMistakes": "切勿颠倒「先定位、后定性」的神经科核心诊断顺序。"
+    },
+    {
+      "id": "Q002",
+      "questionType": "A3",
+      "points": 1,
+      "chapter": "脑血管疾病",
+      "pointId": "SYL-02",
+      "highFrequency": true,
+      "group": "CASE-01",
+      "caseStem": "患者男，52 岁，活动中突发剧烈炸裂样头痛伴呕吐 2 小时，查体颈强直阳性，无明显肢体偏瘫。",
+      "stem": "该患者急诊首选的辅助检查是？",
+      "options": {
+        "A": "腰椎穿刺",
+        "B": "头颅 CT 平扫",
+        "C": "脑电图",
+        "D": "经颅多普勒超声",
+        "E": "头颅 MRA"
+      },
+      "answer": "B",
+      "explanation": "疑似蛛网膜下腔出血时首选急诊头颅 CT 平扫以明确蛛网膜下腔高密度影，并避免盲目腰穿诱发脑疝。"
+    },
+    {
+      "id": "Q003",
+      "questionType": "简答题",
+      "points": 5,
+      "chapter": "神经病学总论",
+      "pointId": "SYL-01",
+      "stem": "简述中枢性面神经麻痹与周围性面神经麻痹的主要鉴别要点。",
+      "answer": "中枢性面瘫仅累及病灶对侧眼裂以下表情肌（可皱额、闭眼）；周围性面瘫累及病灶同侧上、下面部全部表情肌（不能皱额、不能闭眼）。",
+      "scoringPoints": [
+        { "text": "中枢性面瘫仅累及对侧下部面肌，皱额与闭眼保留", "score": 2.5 },
+        { "text": "周围性面瘫累及同侧上、下部全部面肌，不能皱额与闭眼", "score": 2.5 }
+      ]
+    }
+  ]
+}
+
+请根据我接下来发给你的资料，严格按照上述 JSON 规范生成题库：`;
+
+export const AI_PROMPT_TEMPLATE = `请将我提供的学习资料整理为「题册」标准文本格式，方便直接粘贴到「制作题库」导入。严格遵循以下规则：
 1. 每道题之间用单独一行 --- 分隔。
 2. 第一行写题型与分值，如：【A1】1、【A2】1、【A3】1、【B】1、【简答题】5、【案例分析题】10。
 3. 客观题包含字段：章节：、考点：、题干：、A. ~ E. 选项、答案：、解析：，可选填「选项分析：」「易错提醒：」。
@@ -952,10 +1088,17 @@ export function normalizePracticeSession(
   };
 }
 
+function stripJsonCodeFences(raw: string): string {
+  const trimmed = raw.replace(/^\uFEFF/, '').trim();
+  const fenced = trimmed.match(/^```(?:json|jsonc)?\s*\r?\n([\s\S]*?)\r?\n```\s*$/i);
+  if (fenced) return fenced[1].trim();
+  return trimmed;
+}
+
 export function parseAndValidateJsonImport(jsonText: string): NormalizedImport {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(jsonText);
+    parsed = JSON.parse(stripJsonCodeFences(jsonText));
   } catch (e) {
     throw new Error(`JSON 格式解析失败：${e instanceof Error ? e.message : String(e)}`);
   }

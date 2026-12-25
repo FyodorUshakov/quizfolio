@@ -17,6 +17,70 @@ import { createEmptyUserData } from './spacedRepetition';
 const BANKS_KEY = 'zhixu.studio.banks.v1';
 const DATA_PREFIX = 'zhixu.studio.data.v1:';
 const SESSION_PREFIX = 'zhixu.studio.session.v1:';
+const MODE_SESSIONS_PREFIX = 'zhixu.studio.modeSessions.v1:';
+
+export function getSubmittedQuestionCount(session: PracticeSession): number {
+  let count = 0;
+  for (const id of session.questionIds) {
+    if (session.submittedIds[id]) count += 1;
+  }
+  return count;
+}
+
+export function isSessionFinished(session: PracticeSession | null | undefined): boolean {
+  if (!session || session.questionIds.length === 0) return true;
+  if (session.completed || session.examSubmitted) return true;
+  if (!session.isExam && getSubmittedQuestionCount(session) >= session.questionIds.length) {
+    return true;
+  }
+  return false;
+}
+
+export function hasMeaningfulSessionProgress(session: PracticeSession | null | undefined): boolean {
+  if (!session || isSessionFinished(session)) return false;
+  if (session.isExam) return true;
+  return (
+    session.currentIndex > 0 ||
+    Object.keys(session.answers).length > 0 ||
+    Object.keys(session.submittedIds).length > 0
+  );
+}
+
+export function hasUnsavedSessionDraft(session: PracticeSession | null | undefined): boolean {
+  if (!session || isSessionFinished(session)) return false;
+  if (session.isExam && !session.examSubmitted) return true;
+  return session.questionIds.some(
+    (id) => Boolean(session.answers[id]?.trim()) && !session.submittedIds[id],
+  );
+}
+
+export function getResumeQuestionIndex(session: PracticeSession): number {
+  const total = session.questionIds.length;
+  if (total === 0) return 0;
+  const clamped = Math.max(0, Math.min(total - 1, session.currentIndex));
+  if (session.isExam) return clamped;
+
+  const currentId = session.questionIds[clamped];
+  if (!session.submittedIds[currentId]) {
+    return clamped;
+  }
+  // Current question was already submitted before pausing: advance to next unsubmitted question
+  for (let i = clamped + 1; i < total; i += 1) {
+    if (!session.submittedIds[session.questionIds[i]]) return i;
+  }
+  for (let i = 0; i < clamped; i += 1) {
+    if (!session.submittedIds[session.questionIds[i]]) return i;
+  }
+  return clamped;
+}
+
+export function isSameQuestionList(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 export function loadAllBanks(): CourseBank[] {
   try {
@@ -70,6 +134,7 @@ export function deleteBank(banks: CourseBank[], bankId: string): CourseBank[] {
   try {
     localStorage.removeItem(`${DATA_PREFIX}${bankId}`);
     localStorage.removeItem(`${SESSION_PREFIX}${bankId}`);
+    localStorage.removeItem(`${MODE_SESSIONS_PREFIX}${bankId}`);
   } catch {
     // ignore
   }
@@ -167,6 +232,54 @@ export function saveCourseSession(courseId: string, session: PracticeSession | n
     } else {
       localStorage.setItem(`${SESSION_PREFIX}${courseId}`, JSON.stringify(session));
     }
+  } catch {
+    // ignore
+  }
+}
+
+export function loadCourseModeSession(
+  courseId: string,
+  modeKey: string,
+  bank?: CourseBank,
+): PracticeSession | null {
+  try {
+    const raw = localStorage.getItem(`${MODE_SESSIONS_PREFIX}${courseId}`);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, unknown>;
+    if (!map || typeof map !== 'object' || !(modeKey in map)) return null;
+    const { session } = normalizePracticeSession(map[modeKey], bank);
+    return session;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCourseModeSession(
+  courseId: string,
+  modeKey: string,
+  session: PracticeSession | null,
+): void {
+  try {
+    const raw = localStorage.getItem(`${MODE_SESSIONS_PREFIX}${courseId}`);
+    const map = (raw ? JSON.parse(raw) : {}) as Record<string, PracticeSession>;
+    if (!session) {
+      delete map[modeKey];
+    } else {
+      map[modeKey] = session;
+    }
+    if (Object.keys(map).length === 0) {
+      localStorage.removeItem(`${MODE_SESSIONS_PREFIX}${courseId}`);
+    } else {
+      localStorage.setItem(`${MODE_SESSIONS_PREFIX}${courseId}`, JSON.stringify(map));
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function clearCourseModeSessions(courseId: string): void {
+  try {
+    localStorage.removeItem(`${MODE_SESSIONS_PREFIX}${courseId}`);
   } catch {
     // ignore
   }
